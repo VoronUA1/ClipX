@@ -7,7 +7,6 @@
 }
 
 .btn-secondary[data-lg-surface],
-.theme-thumb[data-lg-surface],
 .navbar[data-lg-surface] {
   position: relative;
 }
@@ -48,23 +47,6 @@ html.lg-gpu .btn-secondary {
 html.lg-gpu .btn-secondary:hover {
   background-color: color-mix(in srgb, var(--surface-hover) 36%, transparent);
   border-color: var(--border-strong);
-}
-
-html.lg-gpu .theme-thumb {
-  background-color: transparent;
-  border-color: transparent;
-  box-shadow: none;
-}
-
-html.lg-gpu .theme-thumb:hover {
-  background-color: color-mix(in srgb, var(--surface-subtle) 30%, transparent);
-  border-color: var(--border-strong);
-}
-
-html.lg-gpu .theme-thumb[aria-checked='true'] {
-  background-color: color-mix(in srgb, var(--accent-soft) 52%, transparent);
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent-soft-border);
 }
 
 /* Keep focus rings crystal-clear on top of optical layers */
@@ -128,21 +110,6 @@ html.lg-fallback[data-theme='dark'] .btn-secondary {
     inset 0 1px 0 rgba(205, 224, 255, 0.18);
 }
 
-html.lg-fallback .theme-thumb {
-  background-color: rgba(252, 253, 255, 0.58);
-  border-color: rgba(220, 225, 234, 0.8);
-}
-
-html.lg-fallback[data-theme='dark'] .theme-thumb {
-  background-color: rgba(24, 28, 36, 0.6);
-  border-color: rgba(185, 208, 255, 0.18);
-}
-
-html.lg-fallback .theme-thumb[aria-checked='true'] {
-  background-color: color-mix(in srgb, var(--accent-soft) 64%, transparent);
-  border-color: var(--accent);
-}
-
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   html.lg-fallback .site-header[data-scrolled='true'] .navbar {
     -webkit-backdrop-filter: blur(10px) saturate(155%);
@@ -155,8 +122,7 @@ html.lg-fallback .theme-thumb[aria-checked='true'] {
     backdrop-filter: blur(7px) saturate(155%);
   }
 
-  html.lg-fallback .btn-secondary,
-  html.lg-fallback .theme-thumb {
+  html.lg-fallback .btn-secondary {
     -webkit-backdrop-filter: blur(5px) saturate(145%);
     backdrop-filter: blur(5px) saturate(145%);
   }

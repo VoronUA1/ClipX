@@ -8,7 +8,14 @@ import { withBase } from '../lib/site';
     <div class="preview-stage" data-preview-stage>
       <div class="preview-tilt" data-preview-tilt>
         <div class="preview-shadow-plane" aria-hidden="true"></div>
-        <div class="preview-layers" data-preview-layers>
+        <div
+          class="preview-layers"
+          data-preview-layers
+          role="button"
+          tabindex="0"
+          aria-label="Switch ClipX preview theme"
+          aria-describedby="preview-theme-tooltip"
+        >
           {PREVIEW_THEMES.map((theme, index) => (
             <img
               src={withBase(theme.imagePath)}
@@ -17,10 +24,12 @@ import { withBase } from '../lib/site';
               height="690"
               class="preview-img"
               data-theme-id={theme.id}
+              data-theme-label={theme.label}
               data-active={index === 0 ? 'true' : 'false'}
+              aria-hidden={index === 0 ? undefined : 'true'}
               loading="eager"
               decoding="async"
-              fetchpriority="high"
+              fetchpriority={index < 2 ? 'high' : 'low'}
               draggable="false"
             />
           ))}
@@ -28,39 +37,12 @@ import { withBase } from '../lib/site';
       </div>
     </div>
 
-    <div
-      class="theme-showcase-bar"
-      role="radiogroup"
-      aria-label="ClipX preview theme"
-      data-preview-controls
-    >
-      {PREVIEW_THEMES.map((theme, index) => (
-        <button
-          type="button"
-          class="theme-thumb"
-          role="radio"
-          aria-checked={index === 0 ? 'true' : 'false'}
-          data-preview-select={theme.id}
-          data-stagger={index}
-          data-lg-surface="pill"
-          tabindex={index === 0 ? 0 : -1}
-        >
-          <span class="theme-thumb-frame" aria-hidden="true">
-            <img
-              src={withBase(theme.imagePath)}
-              alt=""
-              width="1080"
-              height="690"
-              class="theme-thumb-img"
-              loading="eager"
-              decoding="async"
-              draggable="false"
-            />
-          </span>
-          <span class="theme-thumb-label">{theme.label}</span>
-          <span class="theme-thumb-dot" aria-hidden="true"></span>
-        </button>
-      ))}
-    </div>
+    <span
+      id="preview-theme-tooltip"
+      class="preview-tooltip"
+      role="tooltip"
+      data-preview-tooltip
+      data-visible="false"
+    >Click to cycle through themes</span>
   </div>
 </div>
