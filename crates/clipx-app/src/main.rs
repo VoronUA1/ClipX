@@ -85,7 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         clipx_storage::read_sqlite_user_version,
     ) {
         StartupUpdateOutcome::AwaitingConfirmation { record, .. } => {
-            pending_to_confirm = Some(record);
+            pending_to_confirm = Some(*record);
         }
         StartupUpdateOutcome::RolledBack {
             target_version,

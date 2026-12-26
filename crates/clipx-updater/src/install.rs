@@ -148,7 +148,7 @@ pub enum StartupUpdateOutcome {
     /// or call `rollback_after_startup_failure_in` if opening the DB fails.
     AwaitingConfirmation {
         target_version: String,
-        record: PendingLaunchRecord,
+        record: Box<PendingLaunchRecord>,
     },
     /// Previous update crashed repeatedly and was automatically rolled back.
     RolledBack {
@@ -884,7 +884,7 @@ pub fn inspect_pending_on_startup_in(
         let _ = write_json_atomic(&path, &record);
         return StartupUpdateOutcome::AwaitingConfirmation {
             target_version: record.target_version.clone(),
-            record,
+            record: Box::new(record),
         };
     }
 
