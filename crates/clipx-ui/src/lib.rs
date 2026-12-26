@@ -12,7 +12,7 @@ mod settings;
 mod settings_window;
 mod storage_settings;
 mod terminal;
-mod theme_reveal;
+mod theme_transition;
 mod updater_ui;
 mod widgets;
 use clipx_compressor::{CompressorClient, CompressorRequest};
@@ -38,11 +38,27 @@ use std::{
 use terminal::{TerminalBuffer, TerminalSourceFilter};
 
 const SIDEBAR_AUTO_COLLAPSE_PX: f32 = 820.;
+const SEARCH_PILL_H: f32 = HEADER_ACTION_SIZE;
+const SEARCH_PILL_COLLAPSED_W: f32 = HEADER_ACTION_SIZE;
+const SEARCH_PILL_EXPANDED_W: f32 = 224.;
+
+fn search_pill_expanded_width(main_w: f32) -> f32 {
+    SEARCH_PILL_EXPANDED_W.min((main_w - 180.).max(150.))
+}
+
+fn search_pill_width_at(t: f32, main_w: f32) -> f32 {
+    let clamped = t.clamp(0.0, 1.0);
+    let expanded = search_pill_expanded_width(main_w);
+    SEARCH_PILL_COLLAPSED_W + (expanded - SEARCH_PILL_COLLAPSED_W) * clamped
+}
 
 actions!(
     clipx,
     [
         NewDownload,
+        SmartDownload,
+        CustomDownload,
+        BatchDownload,
         ToggleSidebar,
         Find,
         Preferences,
@@ -148,6 +164,7 @@ fn open_quit_dialog(handle: WindowHandle<Root>, cx: &mut App) {
                         )),
                 )
                 .on_ok(|_, _, cx| {
+                    updater_ui::sync_exit_update_policy(cx, false);
                     cx.quit();
                     true
                 })
@@ -166,6 +183,7 @@ fn open_quit_dialog(handle: WindowHandle<Root>, cx: &mut App) {
                                 .label(i18n::t("dialog-quit-confirm"))
                                 .on_click(|_, w, cx| {
                                     w.close_dialog(cx);
+                                    updater_ui::sync_exit_update_policy(cx, false);
                                     cx.quit();
                                 }),
                         ),
@@ -194,6 +212,7 @@ pub(crate) fn request_quit(cx: &mut App) {
         .iter()
         .any(|j| j.state.running());
     if !active {
+        updater_ui::sync_exit_update_policy(cx, true);
         cx.quit();
         return;
     }
@@ -271,15 +290,15 @@ fn show_or_open_window(cx: &mut App) {
                     cx.activate(true);
                     if confirm_quit {
                         open_quit_dialog(handle, cx);
-                    } else if let (Some((mode, url)), Some(screen)) =
+                    } else if let (Some((mode, url)), Some(_screen)) =
                         (pending_url, screen_weak.clone())
                     {
-                        let _ = handle.update(cx, |_, w, cx| {
-                            let _ = screen.update(cx, |s, cx| {
-                                s.page(Page::Downloads, w, cx);
-                                s.start_inspect_url(url, mode, w, cx);
-                            });
-                        });
+                        let dl_mode = if mode == InspectMode::Manual {
+                            download_window::DownloadMode::Custom
+                        } else {
+                            download_window::DownloadMode::Smart
+                        };
+                        download_window::open_unified_inspect(url, dl_mode, cx);
                     } else if let (Some(mode), Some(screen)) = (pending_dl, screen_weak) {
                         let _ = handle.update(cx, |_, w, cx| {
                             let _ = screen.update(cx, |s, cx| {
@@ -525,11 +544,15 @@ fn apply_theme_to_app(
     let target_p = Palette::for_theme(theme_id, custom_rgb);
     if changed
         && let Some(prev_p) = prev_palette
-        && prev_p.id != target_p.id
+        && (prev_p.id != target_p.id || prev_p.accent != target_p.accent)
     {
-        theme_reveal::begin_theme_reveal(prev_p, target_p, reduce, cx);
-    } else if reduce && cx.try_global::<theme_reveal::ActiveThemeReveal>().is_some() {
-        cx.set_global(theme_reveal::ActiveThemeReveal(None));
+        theme_transition::begin_theme_transition(prev_p, target_p, reduce, cx);
+    } else if reduce
+        && cx
+            .try_global::<theme_transition::ActiveThemeTransition>()
+            .is_some()
+    {
+        cx.set_global(theme_transition::ActiveThemeTransition(None));
     }
     cx.set_global(ActiveTheme(theme_id));
     cx.set_global(AccentOverride(custom_rgb));
@@ -537,7 +560,7 @@ fn apply_theme_to_app(
         theme_id, custom_rgb, reduce,
     ));
     // Start at the interpolated palette when animating so frame 0 preserves the previous theme.
-    let initial_p = theme_reveal::current_interpolated_palette(cx).unwrap_or(target_p);
+    let initial_p = theme_transition::current_interpolated_palette(cx).unwrap_or(target_p);
     sync_gpui_theme_colors(initial_p, active, cx);
     if changed {
         cx.refresh_windows();
@@ -599,31 +622,12 @@ fn dispatch_url_download(mode: InspectMode, url: String, cx: &mut App) {
         tracing::warn!(%url, "Rejected invalid URL received from native IPC");
         return;
     };
-    if mode == InspectMode::Manual {
-        download_window::open_unified_inspect(clean, download_window::DownloadMode::Custom, cx);
-        return;
-    }
-    let existing = {
-        let c = cx.global::<AppController>();
-        (c.window, c.screen.clone())
+    let dl_mode = if mode == InspectMode::Manual {
+        download_window::DownloadMode::Custom
+    } else {
+        download_window::DownloadMode::Smart
     };
-    if let (Some(handle), Some(screen)) = existing
-        && handle
-            .update(cx, |_, w, cx| {
-                #[cfg(not(target_os = "linux"))]
-                cx.activate(true);
-                w.activate_window();
-                let _ = screen.update(cx, |s, cx| {
-                    s.page(Page::Downloads, w, cx);
-                    s.start_inspect_url(clean.clone(), mode, w, cx);
-                });
-            })
-            .is_ok()
-    {
-        return;
-    }
-    cx.global_mut::<AppController>().pending_url_download = Some((mode, clean));
-    show_or_open_window(cx);
+    download_window::open_unified_inspect(clean, dl_mode, cx);
 }
 
 fn dispatch_app_event(event: Event, cx: &mut App) {
@@ -949,11 +953,13 @@ pub fn run(
             }
             cx.bind_keys([
                 KeyBinding::new("ctrl-n", NewDownload, Some("ClipX")),
+                KeyBinding::new("ctrl-shift-z", SmartDownload, Some("ClipX")),
+                KeyBinding::new("ctrl-shift-x", CustomDownload, Some("ClipX")),
+                KeyBinding::new("ctrl-shift-c", BatchDownload, Some("ClipX")),
                 KeyBinding::new("ctrl-b", ToggleSidebar, Some("ClipX")),
                 KeyBinding::new("ctrl-f", Find, Some("ClipX")),
                 KeyBinding::new("ctrl-,", Preferences, Some("ClipX")),
                 KeyBinding::new("escape", Dismiss, Some("ClipX")),
-                KeyBinding::new("escape", Dismiss, Some("ClipXInspectModal")),
                 KeyBinding::new("escape", Dismiss, Some("ClipXUpdateModal")),
                 KeyBinding::new("escape", Dismiss, Some("ClipXSettingsWindow")),
                 KeyBinding::new("escape", Dismiss, Some("ClipXProfilesWindow")),
@@ -1060,7 +1066,7 @@ pub fn run(
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub(crate) enum Page {
     Downloads,
-    Completed,
+    Favorites,
     History,
     Converter,
     Compressor,
@@ -1070,21 +1076,21 @@ pub(crate) enum Page {
 impl Page {
     pub const ALL: [Self; 7] = [
         Self::Downloads,
-        Self::Completed,
+        Self::Favorites,
         Self::History,
         Self::Converter,
         Self::Compressor,
         Self::Terminal,
         Self::Settings,
     ];
-    pub const LIBRARY: [Self; 3] = [Self::Downloads, Self::Completed, Self::History];
+    pub const LIBRARY: [Self; 3] = [Self::Downloads, Self::Favorites, Self::History];
     pub const TOOLS: [Self; 3] = [Self::Converter, Self::Compressor, Self::Terminal];
     /// Resolves any stored page identifier safely, falling back to `Downloads`
-    /// for removed TYPES tabs (`video`, `audio`, `playlists`, `other`) or unknown values.
+    /// for removed pages (`completed`, `video`, `audio`, `playlists`, `other`) or unknown values.
     #[allow(dead_code)]
     pub fn from_stored_or_default(raw: &str) -> Self {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "completed" => Self::Completed,
+            "favorites" => Self::Favorites,
             "history" => Self::History,
             "converter" => Self::Converter,
             "compressor" => Self::Compressor,
@@ -1096,7 +1102,7 @@ impl Page {
     pub fn label(self) -> String {
         match self {
             Self::Downloads => i18n::t("nav-downloads"),
-            Self::Completed => i18n::t("nav-completed"),
+            Self::Favorites => i18n::t("nav-favorites"),
             Self::History => i18n::t("nav-history"),
             Self::Converter => i18n::t("nav-converter"),
             Self::Compressor => i18n::t("nav-compressor"),
@@ -1107,7 +1113,7 @@ impl Page {
     pub fn search_placeholder_key(self) -> &'static str {
         match self {
             Self::Downloads | Self::Settings => "search-downloads",
-            Self::Completed => "search-completed",
+            Self::Favorites => "search-favorites",
             Self::History => "search-history",
             Self::Converter => "search-converter",
             Self::Compressor => "search-compressor",
@@ -1120,7 +1126,7 @@ impl Page {
     pub fn icon(self) -> &'static str {
         match self {
             Self::Downloads => "download",
-            Self::Completed => "circle-check",
+            Self::Favorites => "star",
             Self::History => "rotate-ccw-clock",
             Self::Converter => "arrow-left-right",
             Self::Compressor => "minimize-2",
@@ -1133,14 +1139,22 @@ impl Page {
     }
     #[allow(dead_code)]
     pub fn next_visible(self, _terminal_enabled: bool) -> Self {
-        self.next_visible_tools(false, true)
+        self.next_visible_tools(false, true, true)
     }
-    pub fn next_visible_tools(self, converter_enabled: bool, _terminal_enabled: bool) -> Self {
+    pub fn next_visible_tools(
+        self,
+        converter_enabled: bool,
+        compressor_enabled: bool,
+        terminal_enabled: bool,
+    ) -> Self {
         let mut idx = self.index();
         for _ in 0..Self::ALL.len() {
             idx = (idx + 1) % Self::ALL.len();
             let p = Self::ALL[idx];
-            if p == Self::Converter && !converter_enabled {
+            if (p == Self::Converter && !converter_enabled)
+                || (p == Self::Compressor && !compressor_enabled)
+                || (p == Self::Terminal && !terminal_enabled)
+            {
                 continue;
             }
             return p;
@@ -1149,14 +1163,22 @@ impl Page {
     }
     #[allow(dead_code)]
     pub fn prev_visible(self, _terminal_enabled: bool) -> Self {
-        self.prev_visible_tools(false, true)
+        self.prev_visible_tools(false, true, true)
     }
-    pub fn prev_visible_tools(self, converter_enabled: bool, _terminal_enabled: bool) -> Self {
+    pub fn prev_visible_tools(
+        self,
+        converter_enabled: bool,
+        compressor_enabled: bool,
+        terminal_enabled: bool,
+    ) -> Self {
         let mut idx = self.index();
         for _ in 0..Self::ALL.len() {
             idx = (idx + Self::ALL.len() - 1) % Self::ALL.len();
             let p = Self::ALL[idx];
-            if p == Self::Converter && !converter_enabled {
+            if (p == Self::Converter && !converter_enabled)
+                || (p == Self::Compressor && !compressor_enabled)
+                || (p == Self::Terminal && !terminal_enabled)
+            {
                 continue;
             }
             return p;
@@ -1298,12 +1320,12 @@ enum FilterEntry {
 
 fn filter_states_for_page(page: Page) -> &'static [State] {
     match page {
-        Page::Completed => &[],
+        Page::Favorites => &[],
         Page::History => &[State::Completed, State::Failed, State::Cancelled],
         _ => &[
-            State::Queued,
             State::Downloading,
             State::Processing,
+            State::Queued,
             State::Paused,
             State::Completed,
             State::Failed,
@@ -1324,15 +1346,10 @@ fn filter_state_icon(state: State) -> &'static str {
     }
 }
 
-fn count_badge_for_jobs(
-    jobs: &[Job],
-    recent_completed: usize,
-    seen_history: &HashSet<i64>,
-    page: Page,
-) -> usize {
+fn count_badge_for_jobs(jobs: &[Job], seen_history: &HashSet<i64>, page: Page) -> usize {
     match page {
         Page::Downloads => jobs.iter().filter(|j| j.state.running()).count(),
-        Page::Completed => recent_completed,
+        Page::Favorites => 0,
         Page::History => jobs
             .iter()
             .filter(|j| {
@@ -1363,7 +1380,6 @@ struct Screen {
     converter: converter::ConverterUi,
     compressor: compressor::CompressorUi,
     focus: FocusHandle,
-    inspect_focus: FocusHandle,
     search: Field,
     playlist_popover_search: Field,
     name: Field,
@@ -1381,6 +1397,8 @@ struct Screen {
     auto_collapsed: bool,
     hovered_nav: Option<Page>,
     hovered_section: Option<usize>,
+    hovered_media_slot: Option<(&'static str, i64)>,
+    opening_media_slots: HashSet<(&'static str, i64)>,
     hovered_new_main: bool,
     pressed_new_main: bool,
     hovered_new_chevron: bool,
@@ -1393,9 +1411,6 @@ struct Screen {
     filter_scroll: ScrollHandle,
     filter_cursor: Option<usize>,
 
-    recent_completed: usize,
-    completed_badge_visible: bool,
-    completed_badge_timer: Option<Task<()>>,
     seen_history: HashSet<i64>,
     storage_snapshot: Option<storage_settings::StorageSnapshot>,
     storage_loading: bool,
@@ -1407,12 +1422,9 @@ struct Screen {
     last_storage_key: String,
 
     searching: bool,
+    search_focused: bool,
+    search_ever_opened: bool,
     filter: FilterState,
-    loading: bool,
-    inspect_mode: InspectMode,
-    inspect_url: String,
-    inspect_stage: usize,
-    smart_url: Option<String>,
     notice: Option<String>,
     notice_seq: u64,
     maintenance_msg: Option<(bool, String)>,
@@ -1420,8 +1432,6 @@ struct Screen {
     error: String,
     versions: String,
     tools: ToolDiagnostics,
-    media: Option<Media>,
-    exiting_media: Option<Media>,
     thumb: PathBuf,
     folder: PathBuf,
 }
@@ -1447,7 +1457,7 @@ impl Screen {
             )
         };
         let converter = converter::ConverterUi::new(converter_tx, &prefs);
-        let compressor = compressor::CompressorUi::new(compressor_tx);
+        let compressor = compressor::CompressorUi::new(compressor_tx, &prefs);
         let mut field = |s: String| cx.new(|cx| InputState::new(w, cx).placeholder(s));
         let search = field(Page::Downloads.search_placeholder());
         let playlist_popover_search = field(i18n::t("playlist-popover-search"));
@@ -1487,8 +1497,15 @@ impl Screen {
                 .placeholder("en, pt-BR")
                 .default_value(active_prof.subtitle_lang.clone())
         });
-        cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify())
-            .detach();
+        cx.subscribe_in(&search, w, |s, _, ev: &InputEvent, _, cx| {
+            match ev {
+                InputEvent::Focus => s.search_focused = true,
+                InputEvent::Blur => s.search_focused = false,
+                _ => {}
+            }
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&playlist_popover_search, |_, _, _: &InputEvent, cx| {
             cx.notify()
         })
@@ -1658,7 +1675,6 @@ impl Screen {
             converter,
             compressor,
             focus: handle,
-            inspect_focus: cx.focus_handle(),
             search,
             playlist_popover_search,
             name,
@@ -1676,6 +1692,8 @@ impl Screen {
             auto_collapsed: false,
             hovered_nav: None,
             hovered_section: None,
+            hovered_media_slot: None,
+            opening_media_slots: HashSet::new(),
             hovered_new_main: false,
             pressed_new_main: false,
             hovered_new_chevron: false,
@@ -1688,9 +1706,6 @@ impl Screen {
             filter_scroll: ScrollHandle::new(),
             filter_cursor: None,
 
-            recent_completed: 0,
-            completed_badge_visible: false,
-            completed_badge_timer: None,
             seen_history,
             storage_snapshot: None,
             storage_loading: false,
@@ -1702,12 +1717,9 @@ impl Screen {
             last_storage_key,
 
             searching: false,
+            search_focused: false,
+            search_ever_opened: false,
             filter: FilterState::default(),
-            loading: false,
-            inspect_mode: InspectMode::Manual,
-            inspect_url: String::new(),
-            inspect_stage: 0,
-            smart_url: None,
             notice: None,
             notice_seq: 0,
             maintenance_msg: None,
@@ -1715,8 +1727,6 @@ impl Screen {
             error: String::new(),
             versions,
             tools,
-            media: None,
-            exiting_media: None,
             thumb: PathBuf::new(),
             folder: PathBuf::new(),
         }
@@ -1751,32 +1761,25 @@ impl Screen {
             }
         }
     }
-    fn record_recent_completion(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.recent_completed += 1;
-        self.completed_badge_visible = true;
-        let reduce = self.prefs.reduce;
-        // Replacing the stored Task cancels any in-flight 5-second timer automatically.
-        self.completed_badge_timer = Some(cx.spawn_in(w, async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(5)).await;
-            let _ = this.update(cx, |s, cx| {
-                s.completed_badge_visible = false;
-                if reduce {
-                    s.recent_completed = 0;
-                }
-                cx.notify();
-            });
-            if !reduce {
-                cx.background_executor()
-                    .timer(Duration::from_millis(240))
-                    .await;
-                let _ = this.update(cx, |s, cx| {
-                    if !s.completed_badge_visible {
-                        s.recent_completed = 0;
-                        cx.notify();
-                    }
-                });
+    pub(crate) fn set_favorite(&mut self, id: i64, favorite: bool, cx: &mut Context<Self>) {
+        if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
+            let next = favorite && job.state == State::Completed && !job.missing();
+            if favorite && !next {
+                return;
             }
-        }));
+            if job.favorite == next {
+                return;
+            }
+            job.favorite = next;
+            if !next && self.page == Page::Favorites {
+                self.selected.remove(&id);
+                if self.selection_anchor == Some(id) {
+                    self.selection_anchor = None;
+                }
+            }
+            self.send(Request::SetFavorite(id, next));
+            cx.notify();
+        }
     }
     pub(crate) fn open_media_path(
         &mut self,
@@ -1790,6 +1793,58 @@ impl Screen {
             return;
         }
         clipx_platform::play_media(path.to_path_buf());
+    }
+    pub(crate) fn launch_media_with_spinner(
+        &mut self,
+        slot_key: (&'static str, i64),
+        path: PathBuf,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.opening_media_slots.insert(slot_key) {
+            return;
+        }
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { clipx_platform::play_media_blocking(path) });
+        cx.spawn_in(w, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |s, w, cx| {
+                s.opening_media_slots.remove(&slot_key);
+                if let Err(err) = result {
+                    tracing::warn!(?slot_key, %err, "Failed to open media file");
+                    let msg = if err == "File not found" {
+                        i18n::t("playlist-file-missing")
+                    } else {
+                        err
+                    };
+                    s.show_notice(msg, w, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    pub(crate) fn open_completed_job_with_spinner(
+        &mut self,
+        slot_key: (&'static str, i64),
+        id: i64,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(job) = self.jobs.iter().find(|j| j.id == id) else {
+            return;
+        };
+        if job.state != State::Completed || job.missing() {
+            return;
+        }
+        if job.playlist {
+            self.open_completed_job(id, w, cx);
+            return;
+        }
+        let path = job.file.clone();
+        self.launch_media_with_spinner(slot_key, path, w, cx);
     }
     pub(crate) fn open_completed_job(&mut self, id: i64, w: &mut Window, cx: &mut Context<Self>) {
         let Some(job) = self.jobs.iter().find(|j| j.id == id) else {
@@ -1811,7 +1866,7 @@ impl Screen {
         self.open_media_path(&path, w, cx);
     }
     fn badge_count(&self, page: Page) -> usize {
-        count_badge_for_jobs(&self.jobs, self.recent_completed, &self.seen_history, page)
+        count_badge_for_jobs(&self.jobs, &self.seen_history, page)
     }
     fn toggle_sidebar(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if w.has_active_dialog(cx)
@@ -1949,14 +2004,6 @@ impl Screen {
         })
         .detach();
     }
-    pub(crate) fn start_smart_from_media(
-        &mut self,
-        m: Media,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.start_smart_from_media_with_profile(m, None, w, cx);
-    }
 }
 
 #[derive(Debug)]
@@ -2089,8 +2136,6 @@ impl Screen {
                     let _ = this.update_in(cx, |s, w, cx| match res {
                         Ok(()) => {
                             s.send(Request::Add(Box::new(job)));
-                            s.media = None;
-                            s.exiting_media = None;
                             s.error.clear();
                             s.invalidate_storage();
                             s.show_notice(
@@ -2133,8 +2178,6 @@ impl Screen {
                 });
             }
             Err(SmartJobFailure::Cancelled(reason)) => {
-                self.media = None;
-                self.exiting_media = None;
                 self.show_notice(reason, w, cx);
                 cx.notify();
             }
@@ -2233,7 +2276,6 @@ impl Screen {
                 }
                 if newly_completed {
                     self.invalidate_storage();
-                    self.record_recent_completion(w, cx);
                 }
                 self.mark_seen(cx);
                 self.total.update(cx, |t, cx| {
@@ -2283,37 +2325,8 @@ impl Screen {
                 });
                 return;
             }
-            Event::Media(m) => {
-                if !self.loading {
-                    return;
-                }
-                self.loading = false;
-                w.focus(&self.focus, cx);
-                let mode = std::mem::replace(&mut self.inspect_mode, InspectMode::Unified);
-                self.smart_url = None;
-                let effective = match mode {
-                    InspectMode::Smart => NewDownloadBehavior::Smart,
-                    InspectMode::Manual => NewDownloadBehavior::Custom,
-                    InspectMode::Unified => self.prefs.new_download_behavior,
-                };
-                match effective {
-                    NewDownloadBehavior::Smart => {
-                        self.start_smart_from_media(*m, w, cx);
-                    }
-                    _ => {
-                        let media = *m;
-                        cx.defer(move |cx| {
-                            download_window::open_download_window(
-                                media,
-                                PathBuf::new(),
-                                download_window::WizardStep::Configure,
-                                cx,
-                            );
-                        });
-                    }
-                }
-            }
-            Event::PlaylistItem { .. }
+            Event::Media(_)
+            | Event::PlaylistItem { .. }
             | Event::PlaylistFileDone { .. }
             | Event::PlaylistItemMoved { .. }
             | Event::PlaylistItemFailed(_)
@@ -2328,15 +2341,8 @@ impl Screen {
                 }
             }
             Event::Error(e) => {
-                let was_loading = self.loading;
-                self.loading = false;
-                self.inspect_mode = InspectMode::Manual;
-                self.smart_url = None;
                 self.notice = None;
                 self.error = e;
-                if was_loading {
-                    w.focus(&self.focus, cx);
-                }
             }
             Event::Versions(v) => self.versions = v,
             Event::Tools(t) => self.tools = t,
@@ -2344,24 +2350,6 @@ impl Screen {
                 self.maintenance_msg = Some((ok, message));
             }
             Event::Terminal(chunk) => {
-                if self.loading {
-                    let lower = chunk.line.to_ascii_lowercase();
-                    let next_stage = if lower.contains("format") || lower.contains("info") {
-                        2
-                    } else if lower.contains("playlist") {
-                        3
-                    } else if lower.contains("downloading webpage")
-                        || lower.contains("extracting")
-                        || lower.contains("api json")
-                    {
-                        1
-                    } else {
-                        self.inspect_stage
-                    };
-                    if next_stage > self.inspect_stage {
-                        self.inspect_stage = next_stage;
-                    }
-                }
                 self.terminal
                     .push(chunk, self.prefs.terminal.scrollback_limit);
                 if self.page == Page::Terminal {
@@ -2388,101 +2376,54 @@ impl Screen {
                 self.launch_from_clipboard(InspectMode::Manual, w, cx);
             }
             Event::Tray(TrayEvent::SmartDownloadUrl(url)) => {
-                self.page(Page::Downloads, w, cx);
-                self.start_inspect_url(url, InspectMode::Smart, w, cx);
+                download_window::open_unified_inspect(
+                    url,
+                    download_window::DownloadMode::Smart,
+                    cx,
+                );
             }
             Event::Tray(TrayEvent::CustomDownloadUrl(url)) => {
-                self.page(Page::Downloads, w, cx);
-                self.start_inspect_url(url, InspectMode::Manual, w, cx);
+                download_window::open_unified_inspect(
+                    url,
+                    download_window::DownloadMode::Custom,
+                    cx,
+                );
             }
             Event::Tray(TrayEvent::Settings) => {
                 settings_window::open_settings_window(cx);
             }
-            Event::Tray(TrayEvent::Quit) => cx.quit(),
+            Event::Tray(TrayEvent::Quit) => request_quit(cx),
         }
         cx.notify()
     }
-    fn start_inspect_url(
-        &mut self,
-        text: String,
-        mode: InspectMode,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let norm = normalize_url(&text);
-        // Prevent duplicate in-flight metadata lookups for the same normalized URL.
-        if self.loading && normalize_url(&self.inspect_url) == norm {
-            return;
-        }
-        if mode == InspectMode::Smart
-            && (self.smart_url.as_deref() == Some(norm.as_str())
-                || is_duplicate_active(&self.jobs, &text))
-        {
-            self.show_notice(i18n::t("notice-already-active"), w, cx);
-            cx.notify();
-            return;
-        }
-        self.error.clear();
-        self.inspect_mode = mode;
-        self.smart_url = (mode == InspectMode::Smart).then_some(norm);
-        if let Some(media) = self.media.take() {
-            self.exiting_media = Some(media);
-        }
-        self.loading = true;
-        self.inspect_stage = 0;
-        self.inspect_url = text.clone();
-        if mode == InspectMode::Smart {
-            self.notice = Some(format!(
-                "{} · {}…",
-                i18n::t("action-smart-download"),
-                i18n::t("status-extracting")
-            ));
-        } else {
-            self.notice = None;
-        }
-        self.send(Request::Inspect(text));
-        w.focus(&self.inspect_focus, cx);
-        cx.notify();
-    }
     fn launch_from_clipboard(&mut self, mode: InspectMode, w: &mut Window, cx: &mut Context<Self>) {
+        let target_mode = match mode {
+            InspectMode::Manual => download_window::DownloadMode::Custom,
+            InspectMode::Smart | InspectMode::Unified => download_window::DownloadMode::Smart,
+        };
+        if !self.prefs.auto_paste_links {
+            download_window::open_unified_window(target_mode, None, false, cx);
+            return;
+        }
         let Some(read) = clipboard::read(cx, false) else {
+            download_window::open_unified_window(target_mode, None, false, cx);
             return;
         };
         cx.spawn_in(w, async move |this, cx| {
-            let Some(text) = read.await else { return };
-            let text = text.trim().to_owned();
+            let text = read.await.map(|t| t.trim().to_owned()).unwrap_or_default();
             let _ = this.update_in(cx, |s, w, cx| {
                 if !text.is_empty() && clipx_downloader::valid(&text) {
-                    s.start_inspect_url(text, mode, w, cx);
+                    if target_mode == download_window::DownloadMode::Smart
+                        && is_duplicate_active(&s.jobs, &text)
+                    {
+                        s.show_notice(i18n::t("notice-already-active"), w, cx);
+                        cx.notify();
+                        return;
+                    }
+                    download_window::open_unified_inspect(text, target_mode, cx);
                     return;
                 }
-                let target_mode = match mode {
-                    InspectMode::Manual => download_window::DownloadMode::Custom,
-                    InspectMode::Smart | InspectMode::Unified => {
-                        download_window::DownloadMode::Smart
-                    }
-                };
                 download_window::open_unified_window(target_mode, None, false, cx);
-            });
-        })
-        .detach();
-    }
-    fn paste_url_to_unified(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(read) = clipboard::read(cx, false) else {
-            return;
-        };
-        cx.spawn_in(w, async move |this, cx| {
-            let text = read
-                .await
-                .map(|t| t.trim().to_owned())
-                .filter(|t| !t.is_empty());
-            let _ = this.update(cx, |_, cx| {
-                download_window::open_unified_window(
-                    download_window::DownloadMode::Smart,
-                    text,
-                    false,
-                    cx,
-                );
             });
         })
         .detach();
@@ -2490,22 +2431,28 @@ impl Screen {
     fn smart_download(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.launch_from_clipboard(InspectMode::Smart, w, cx);
     }
+    fn open_custom_download(&self, cx: &mut App) {
+        download_window::open_unified_window(download_window::DownloadMode::Custom, None, true, cx);
+    }
+    fn open_batch_download(&self, cx: &mut App) {
+        download_window::open_unified_window(download_window::DownloadMode::Batch, None, true, cx);
+    }
+    fn close_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.searching = false;
+        self.search_focused = false;
+        set(&self.search, String::new(), w, cx);
+        w.focus(&self.focus, cx);
+        cx.notify();
+    }
     fn dismiss(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.editing.take().is_none() {
             if !self.error.is_empty() {
                 self.error.clear()
             } else if self.notice.take().is_some() {
                 // dismissed notice
-            } else if self.loading || self.media.is_some() {
-                self.loading = false;
-                self.inspect_mode = InspectMode::Manual;
-                self.smart_url = None;
-                if let Some(media) = self.media.take() {
-                    self.exiting_media = Some(media);
-                }
-                self.send(Request::Dismiss)
             } else if self.searching {
-                self.searching = false
+                self.close_search(w, cx);
+                return;
             } else {
                 self.selected.clear();
                 self.selection_anchor = None;
@@ -2539,6 +2486,7 @@ impl Screen {
         self.selected.clear();
         self.selection_anchor = None;
         self.searching = false;
+        self.search_focused = false;
         self.filter.reset();
         self.editing = None;
         self.sync_placeholders(w, cx);
@@ -2552,7 +2500,7 @@ impl Screen {
                 download_window::open_unified_window(
                     download_window::DownloadMode::Smart,
                     None,
-                    false,
+                    true,
                     cx,
                 );
             }
@@ -2560,20 +2508,10 @@ impl Screen {
                 self.smart_download(w, cx);
             }
             NewDownloadBehavior::Custom => {
-                download_window::open_unified_window(
-                    download_window::DownloadMode::Custom,
-                    None,
-                    true,
-                    cx,
-                );
+                self.open_custom_download(cx);
             }
             NewDownloadBehavior::Batch => {
-                download_window::open_unified_window(
-                    download_window::DownloadMode::Batch,
-                    None,
-                    true,
-                    cx,
-                );
+                self.open_batch_download(cx);
             }
         }
     }
@@ -2582,7 +2520,9 @@ impl Screen {
             self.page = Page::Downloads
         }
         self.selected.clear();
+        self.search_ever_opened = true;
         self.searching = true;
+        self.search_focused = true;
         focus(&self.search, w, cx);
         cx.notify()
     }
@@ -2622,38 +2562,39 @@ impl Screen {
                   _: &mut Window,
                   _: &mut Context<gpui_component::menu::PopupMenu>| {
                 let w_smart = weak_menu.clone();
+                let w_custom = weak_menu.clone();
+                let w_batch = weak_menu.clone();
                 let batch_label = i18n::t("action-batch-download");
-                menu.min_w(px(210.))
+                menu.min_w(px(260.))
                     .item(
-                        PopupMenuItem::new(i18n::t("action-smart-download"))
-                            .icon(icon("zap").small())
-                            .on_click(move |_, w, cx| {
-                                let _ = w_smart.update(cx, |s, cx| s.smart_download(w, cx));
-                            }),
+                        PopupMenuItem::element(move |_, _| {
+                            library::menu_row(i18n::t("action-smart-download"), "Ctrl+Shift+Z", p)
+                        })
+                        .icon(icon("zap").small())
+                        .accessibility_label(i18n::t("action-smart-download"))
+                        .on_click(move |_, w, cx| {
+                            let _ = w_smart.update(cx, |s, cx| s.smart_download(w, cx));
+                        }),
                     )
                     .item(
-                        PopupMenuItem::new(i18n::t("action-custom-download"))
-                            .icon(icon("sliders-horizontal").small())
-                            .on_click(move |_, _, cx| {
-                                download_window::open_unified_window(
-                                    download_window::DownloadMode::Custom,
-                                    None,
-                                    false,
-                                    cx,
-                                );
-                            }),
+                        PopupMenuItem::element(move |_, _| {
+                            library::menu_row(i18n::t("action-custom-download"), "Ctrl+Shift+X", p)
+                        })
+                        .icon(icon("sliders-horizontal").small())
+                        .accessibility_label(i18n::t("action-custom-download"))
+                        .on_click(move |_, _, cx| {
+                            let _ = w_custom.update(cx, |s, cx| s.open_custom_download(cx));
+                        }),
                     )
                     .item(
-                        PopupMenuItem::new(batch_label.clone())
-                            .icon(icon("layers").small())
-                            .on_click(move |_, _, cx| {
-                                download_window::open_unified_window(
-                                    download_window::DownloadMode::Batch,
-                                    None,
-                                    false,
-                                    cx,
-                                );
-                            }),
+                        PopupMenuItem::element(move |_, _| {
+                            library::menu_row(batch_label.clone(), "Ctrl+Shift+C", p)
+                        })
+                        .icon(icon("layers").small())
+                        .accessibility_label(i18n::t("action-batch-download"))
+                        .on_click(move |_, _, cx| {
+                            let _ = w_batch.update(cx, |s, cx| s.open_batch_download(cx));
+                        }),
                     )
                     .separator()
                     .item(
@@ -3022,17 +2963,7 @@ impl Screen {
                     d.justify_center()
                         .tooltip(crate::widgets::tooltip(label.clone()))
                         .when_some(badge_text.clone(), |d, text| {
-                            let is_completed = target == Page::Completed;
-                            let single = text.len() == 1 && !is_completed;
-                            let target_vis = if is_completed {
-                                if self.completed_badge_visible {
-                                    1.0
-                                } else {
-                                    0.0
-                                }
-                            } else {
-                                1.0
-                            };
+                            let single = text.len() == 1;
                             d.child(
                                 row()
                                     .gap(px(2.))
@@ -3051,13 +2982,7 @@ impl Screen {
                                     .text_size(px(10.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.badge_text)
-                                    .child(text)
-                                    .when(is_completed, |b| b.child(icon("check").size(px(9.))))
-                                    .with_spring(
-                                        ("badge-compact-vis", target.index()),
-                                        section_spring(target_vis, reduce),
-                                        |b, t| b.opacity(t.clamp(0., 1.)),
-                                    ),
+                                    .child(text),
                             )
                         })
                 },
@@ -3071,48 +2996,22 @@ impl Screen {
                             .child(label.clone()),
                     )
                     .when_some(badge_text.clone(), |d, text| {
-                        let is_completed = target == Page::Completed;
-                        let single = text.len() == 1 && !is_completed;
-                        let target_vis = if is_completed {
-                            if self.completed_badge_visible {
-                                1.0
-                            } else {
-                                0.0
-                            }
-                        } else {
-                            1.0
-                        };
-                        let max_w = if is_completed { 52. } else { 40. };
+                        let single = text.len() == 1;
                         d.child(
-                            div()
+                            row()
                                 .flex_shrink_0()
-                                .overflow_hidden()
-                                .child(
-                                    row()
-                                        .gap(px(3.))
-                                        .h(px(20.))
-                                        .min_w(px(20.))
-                                        .px(px(if single { 0. } else { 6. }))
-                                        .rounded_full()
-                                        .justify_center()
-                                        .bg(p.badge_bg)
-                                        .font_family(mono_font(cx))
-                                        .text_size(px(11.))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(p.badge_text)
-                                        .child(text)
-                                        .when(is_completed, |b| {
-                                            b.child(icon("check").size(px(11.)).flex_shrink_0())
-                                        }),
-                                )
-                                .with_spring(
-                                    ("badge-in", target.index()),
-                                    section_spring(target_vis, reduce),
-                                    move |b, t| {
-                                        let t = t.clamp(0., 1.);
-                                        b.opacity(t).max_w(px(max_w * t))
-                                    },
-                                ),
+                                .gap(px(3.))
+                                .h(px(20.))
+                                .min_w(px(20.))
+                                .px(px(if single { 0. } else { 6. }))
+                                .rounded_full()
+                                .justify_center()
+                                .bg(p.badge_bg)
+                                .font_family(mono_font(cx))
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.badge_text)
+                                .child(text),
                         )
                     })
                 },
@@ -3248,6 +3147,8 @@ impl Screen {
             .copied()
             .filter(|&pg| match pg {
                 Page::Converter => self.prefs.converter.enabled,
+                Page::Compressor => self.prefs.compressor.enabled,
+                Page::Terminal => self.prefs.terminal.show_in_sidebar,
                 _ => true,
             })
             .collect();
@@ -3338,39 +3239,139 @@ impl Screen {
         let header_leading: Option<AnyElement> = None;
         let mut header_actions: Vec<AnyElement> = Vec::new();
         if self.page != Page::Settings {
-            if self.searching {
-                header_actions.push(
+            let reduce = self.prefs.reduce || cx.reduce_motion();
+            let anim_reduce = reduce || !self.search_ever_opened;
+            let is_searching = self.searching;
+            let is_focused = is_searching && self.search_focused;
+            let target = if is_searching { 1.0 } else { 0.0 };
+            let active_border = if is_focused { p.accent } else { p.line };
+            let pill_bg = p.input_bg;
+            let icon_color = if !is_searching {
+                p.text
+            } else if is_focused {
+                p.accent
+            } else {
+                p.dim
+            };
+            let inner_content = row()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .items_center()
+                .gap(px(2.))
+                .pr(px(3.))
+                .child(
                     div()
-                        .w(px(190.))
-                        .flex_shrink_0()
+                        .flex_1()
+                        .min_w_0()
+                        .font_family(mono_font(cx))
+                        .text_size(px(SECONDARY))
                         .child(clipboard::input(
                             &self.search,
-                            Input::new(&self.search).small(),
-                        ))
-                        .into_any_element(),
+                            Input::new(&self.search)
+                                .small()
+                                .appearance(false)
+                                .bordered(false)
+                                .focus_bordered(false),
+                        )),
+                )
+                .child(crate::widgets::with_tooltip(
+                    "tip-dismiss-search",
+                    i18n::t("tip-close-search"),
+                    div()
+                        .id("dismiss")
+                        .size(px(22.))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_color(p.dim)
+                        .hover(|h| h.bg(p.action_hover).text_color(p.text))
+                        .active(|h| h.bg(p.action_active).text_color(p.text))
+                        .on_click(cx.listener(|s, _, w, cx| s.close_search(w, cx)))
+                        .child(icon("x").size(px(12.5))),
+                ))
+                .with_spring(
+                    "header-search-inner-opacity",
+                    link_bar_spring(target, anim_reduce),
+                    |el, op| el.opacity(op.clamp(0.0, 1.0)),
                 );
-                header_actions.push(
-                    crate::widgets::with_tooltip(
-                        "tip-dismiss-search",
-                        i18n::t("tip-close-search"),
-                        tool_plain("dismiss", "x")
-                            .on_click(cx.listener(|s, _, w, cx| s.dismiss(w, cx))),
+            let pill = row()
+                .relative()
+                .h(px(SEARCH_PILL_H))
+                .flex_shrink_0()
+                .rounded_full()
+                .border_1()
+                .items_center()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .w(px(SEARCH_PILL_COLLAPSED_W - 2.))
+                        .h_full()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(is_searching, |d| {
+                            d.child(
+                                icon("search")
+                                    .size(px(HEADER_ACTION_ICON_SIZE))
+                                    .text_color(icon_color),
+                            )
+                        }),
+                )
+                .child(inner_content)
+                .when(!is_searching, |d| {
+                    d.child(
+                        crate::widgets::with_action_tooltip(
+                            "tip-find",
+                            i18n::t("tip-search"),
+                            &Find,
+                            Some("ClipX"),
+                            div()
+                                .id("find")
+                                .size_full()
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_start()
+                                .cursor_pointer()
+                                .hover(|h| h.bg(p.action_hover))
+                                .active(|h| h.bg(p.action_active))
+                                .on_click(cx.listener(|s, _, w, cx| s.search(w, cx)))
+                                .child(
+                                    div()
+                                        .w(px(SEARCH_PILL_COLLAPSED_W - 2.))
+                                        .h_full()
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            icon("search")
+                                                .size(px(HEADER_ACTION_ICON_SIZE))
+                                                .text_color(p.text),
+                                        ),
+                                ),
+                        )
+                        .absolute()
+                        .inset_0()
+                        .size_full(),
                     )
-                    .into_any_element(),
+                })
+                .with_spring(
+                    "header-search-pill",
+                    link_bar_spring(target, anim_reduce),
+                    move |d, t| {
+                        let clamped = t.clamp(0.0, 1.0);
+                        d.w(px(search_pill_width_at(clamped, main_w)))
+                            .bg(pill_bg.opacity(clamped))
+                            .border_color(active_border.opacity(clamped))
+                    },
                 );
-            } else {
-                header_actions.push(
-                    crate::widgets::with_action_tooltip(
-                        "tip-find",
-                        i18n::t("tip-search"),
-                        &Find,
-                        Some("ClipX"),
-                        tool_plain("find", "search")
-                            .on_click(cx.listener(|s, _, w, cx| s.search(w, cx))),
-                    )
-                    .into_any_element(),
-                );
-            }
+            header_actions.push(pill.into_any_element());
             if is_listing_page {
                 // Collect context-relevant facets from the current page's jobs
                 let page_jobs: Vec<&Job> = self
@@ -3408,36 +3409,16 @@ impl Screen {
                 let filter_scroll = self.filter_scroll.clone();
                 let weak_filter_open = cx.weak_entity();
                 let weak_filter_content = weak.clone();
-                let filter_variant = if filters_active {
-                    gpui_component::button::ButtonCustomVariant::new(cx)
-                        .color(p.accent.opacity(0.14))
-                        .foreground(p.accent)
-                        .hover(p.accent.opacity(0.22))
-                        .hover_foreground(p.accent)
-                        .active(p.accent.opacity(0.28))
-                } else {
-                    gpui_component::button::ButtonCustomVariant::new(cx)
-                        .color(gpui::transparent_black())
-                        .foreground(p.text)
-                        .hover(p.hover)
-                        .hover_foreground(p.text)
-                        .active(p.selected)
-                };
-                let filter_trigger = Button::new("filter")
-                    .custom(filter_variant)
-                    .small()
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(if filters_active {
-                        p.accent.opacity(0.28)
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .icon(icon(if active_count == 0 {
+                let filter_trigger = HeaderActionButton::new(
+                    "filter",
+                    if active_count == 0 {
                         "list-filter"
                     } else {
                         "funnel"
-                    }));
+                    },
+                    p,
+                )
+                .active(filters_active);
                 let filter_popover = gpui_component::popover::Popover::new("filter-popover")
                     .appearance(false)
                     .anchor(Anchor::TopRight)
@@ -3516,16 +3497,21 @@ impl Screen {
                             }
                         }
 
-                        // 3. Download state (relevant subset per tab)
+                        // 3. Download status (relevant subset per tab)
                         let states = filter_states_for_page(current_page);
                         if !states.is_empty() {
+                            let (group_key, all_key) = if current_page == Page::Downloads {
+                                ("filter-group-status", "filter-all-downloads")
+                            } else {
+                                ("filter-group-state", "filter-all-states")
+                            };
                             entries.push(FilterEntry::Separator);
                             entries.push(FilterEntry::Heading {
-                                key: "filter-group-state",
+                                key: group_key,
                                 first: false,
                             });
                             entries.push(FilterEntry::Option {
-                                label: i18n::t("filter-all-states"),
+                                label: i18n::t(all_key),
                                 glyph: "list-filter",
                                 checked: f.state.is_none(),
                                 action: FilterAction::State(None),
@@ -3940,8 +3926,8 @@ impl Screen {
                         d.child(
                             div()
                                 .absolute()
-                                .top(px(2.))
-                                .right(px(2.))
+                                .top(px(3.))
+                                .right(px(3.))
                                 .size(px(7.))
                                 .rounded_full()
                                 .bg(p.accent),
@@ -3951,14 +3937,16 @@ impl Screen {
                 if current_page == Page::History {
                     let has_history = !page_jobs.is_empty();
                     header_actions.push(
-                        Button::new("clear-history")
-                            .ghost()
-                            .small()
-                            .disabled(!has_history)
-                            .icon(icon("eraser").small())
-                            .label(i18n::t("history-clear-button"))
-                            .on_click(cx.listener(|s, _, w, cx| s.clear_history_confirm(w, cx)))
-                            .into_any_element(),
+                        crate::widgets::with_tooltip(
+                            "tip-clear-history",
+                            i18n::t("history-clear-button"),
+                            HeaderActionButton::new("clear-history", "eraser", p)
+                                .disabled(!has_history)
+                                .on_click(
+                                    cx.listener(|s, _, w, cx| s.clear_history_confirm(w, cx)),
+                                ),
+                        )
+                        .into_any_element(),
                     );
                 }
             }
@@ -4010,6 +3998,7 @@ impl Screen {
             0 => &mut self.prefs.status_bar.sidebar,
             1 => &mut self.prefs.status_bar.status,
             2 => &mut self.prefs.status_bar.speed,
+            3 => &mut self.prefs.status_bar.update,
             _ => &mut self.prefs.status_bar.settings,
         };
         if *target != dock {
@@ -4023,6 +4012,7 @@ impl Screen {
             0 => &mut self.prefs.status_bar.show_sidebar,
             1 => &mut self.prefs.status_bar.show_status,
             2 => &mut self.prefs.status_bar.show_speed,
+            3 => &mut self.prefs.status_bar.show_update,
             _ => &mut self.prefs.status_bar.show_settings,
         };
         if *visible {
@@ -4031,244 +4021,8 @@ impl Screen {
             self.save(cx);
         }
     }
-    fn metadata_overlay(
-        &self,
-        p: Palette,
-        radii: Corners<Pixels>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let url = &self.inspect_url;
-        let domain = clipx_downloader::url_host(url)
-            .map(|h| h.trim_start_matches("www.").to_string())
-            .unwrap_or_default();
-        let platform_info = detect_platform(url);
-        let platform_name = match platform_info {
-            Some(info) => info.name.to_string(),
-            None if !domain.is_empty() => domain.split('.').next().unwrap_or(&domain).to_string(),
-            None => i18n::t("meta-media-fallback"),
-        };
-        let is_pl = is_playlist_url(url);
-        let reduce = self.prefs.reduce;
-        let current_stage = self.inspect_stage;
-
-        let mut stages: Vec<&'static str> = vec![
-            "meta-stage-platform",
-            "meta-stage-metadata",
-            "meta-stage-formats",
-        ];
-        if is_pl {
-            stages.push("meta-stage-playlist");
-        }
-        stages.push("meta-stage-prepare");
-
-        let progress_track = div()
-            .w_full()
-            .h(px(3.))
-            .rounded_full()
-            .overflow_hidden()
-            .bg(p.line.opacity(0.6))
-            .child(if !reduce {
-                div()
-                    .h_full()
-                    .w(px(120.))
-                    .rounded_full()
-                    .bg(p.accent)
-                    .with_animation(
-                        "meta-indeterminate-bar",
-                        Animation::new(Duration::from_millis(1400)).repeat(),
-                        |el, t| el.ml(px(-120. + 480. * t)),
-                    )
-                    .into_any_element()
-            } else {
-                div()
-                    .h_full()
-                    .w_1_2()
-                    .rounded_full()
-                    .bg(p.accent)
-                    .into_any_element()
-            });
-
-        let card = col()
-            .w(px(380.))
-            .max_w(px(420.))
-            .p_5()
-            .gap_4()
-            .rounded(px(12.))
-            .bg(p.rail)
-            .border_1()
-            .border_color(p.line)
-            .shadow_lg()
-            // Header: independent title + close button
-            .child(
-                row()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child(i18n::t("meta-dialog-title")),
-                    )
-                    .child(crate::widgets::with_tooltip(
-                        "tip-close-inspect",
-                        i18n::t("action-close"),
-                        tool_plain("close-inspect", "x")
-                            .xsmall()
-                            .on_click(cx.listener(|s, _, w, cx| s.dismiss(w, cx))),
-                    )),
-            )
-            // Platform row: unboxed logo to the left of platform name, domain below
-            .child(
-                col()
-                    .w_full()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(
-                        row()
-                            .gap(px(8.))
-                            .items_center()
-                            .child(platform_logo_badge(
-                                platform_info.map(|i| i.icon_path),
-                                36.,
-                                20.,
-                                p,
-                            ))
-                            .child(
-                                div()
-                                    .text_size(px(14.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .truncate()
-                                    .child(platform_name),
-                            ),
-                    )
-                    .when(!domain.is_empty(), |d| {
-                        d.child(caption(domain, p).text_size(px(11.5)))
-                    }),
-            )
-            // Subtle horizontal divider (no outer container around stages)
-            .child(div().w_full().h(px(1.)).bg(p.line.opacity(0.65)))
-            // Stages list with dynamic icons
-            .child(
-                col()
-                    .gap(px(8.))
-                    .children(stages.into_iter().enumerate().map(|(ix, key)| {
-                        let done = ix < current_stage;
-                        let active = ix == current_stage;
-                        let stage_icon: AnyElement = if done {
-                            icon("check")
-                                .size(px(13.))
-                                .text_color(p.ok)
-                                .into_any_element()
-                        } else if active {
-                            let ic = icon("loader-circle").size(px(13.)).text_color(p.accent);
-                            if !reduce {
-                                ic.with_animation(
-                                    ("meta-stage-spin", ix),
-                                    Animation::new(Duration::from_millis(900)).repeat(),
-                                    |i, t| i.rotate(Radians(t * std::f32::consts::TAU)),
-                                )
-                                .into_any_element()
-                            } else {
-                                ic.into_any_element()
-                            }
-                        } else {
-                            icon("circle")
-                                .size(px(10.))
-                                .text_color(p.dim.opacity(0.45))
-                                .into_any_element()
-                        };
-                        row()
-                            .gap(px(10.))
-                            .items_center()
-                            .child(
-                                div()
-                                    .size(px(14.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .flex_shrink_0()
-                                    .child(stage_icon),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(if active {
-                                        FontWeight::MEDIUM
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(if done || active {
-                                        p.text
-                                    } else {
-                                        p.dim.opacity(0.7)
-                                    })
-                                    .child(i18n::t(key)),
-                            )
-                    })),
-            )
-            // Indeterminate progress bar
-            .child(progress_track)
-            // Cancel action with generous hitbox
-            .child(
-                row().justify_end().pt_1().child(
-                    Button::new("cancel-inspect")
-                        .outline()
-                        .min_w(px(96.))
-                        .h(px(32.))
-                        .label(i18n::t("action-cancel"))
-                        .on_click(cx.listener(|s, _, w, cx| s.dismiss(w, cx))),
-                ),
-            );
-
-        let card = if !reduce {
-            card.with_animation(
-                "meta-overlay-enter",
-                Animation::new(Duration::from_millis(160)).with_easing(gpui::ease_out_quint()),
-                |el, t| el.opacity(t).mt(px(8. * (1.0 - t))),
-            )
-            .into_any_element()
-        } else {
-            card.into_any_element()
-        };
-
-        div()
-            .id("meta-modal-backdrop")
-            .absolute()
-            .inset_0()
-            .size_full()
-            .occlude()
-            .track_focus(&self.inspect_focus)
-            .key_context("ClipXInspectModal")
-            .on_action(cx.listener(|s, _: &Dismiss, w, cx| s.dismiss(w, cx)))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_move(|_, _, cx| cx.stop_propagation())
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .bg(p.scrim)
-            .rounded_tl(radii.top_left)
-            .rounded_tr(radii.top_right)
-            .rounded_bl(radii.bottom_left)
-            .rounded_br(radii.bottom_right)
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(card)
-            .into_any_element()
-    }
     fn status(&self, p: Palette, radii: Corners<Pixels>, cx: &Context<Self>) -> AnyElement {
-        let status_label = if self.loading {
-            if self.inspect_mode == InspectMode::Smart {
-                "Smart download · Fetching metadata"
-            } else {
-                "Fetching metadata"
-            }
-        } else if self.jobs.iter().any(|j| j.state == State::Downloading) {
+        let status_label = if self.jobs.iter().any(|j| j.state == State::Downloading) {
             "Downloading"
         } else if self.jobs.iter().any(|j| j.state == State::Processing) {
             "Processing"
@@ -4367,37 +4121,22 @@ impl Screen {
             )
             .into_any_element(),
         );
-        let status_icon = if self.loading && !self.prefs.reduce {
-            icon("loader-circle")
-                .size(px(15.))
-                .with_animation(
-                    "metadata-spin",
-                    Animation::new(Duration::from_millis(900)).repeat(),
-                    |i, t| i.rotate(Radians(t * std::f32::consts::TAU)),
-                )
-                .into_any_element()
+        let status_icon = icon(match status_label {
+            "Downloading" => "download",
+            "Processing" => "cog",
+            "Paused" => "pause",
+            "Offline" => "wifi-off",
+            "Ready" => "circle-check",
+            _ => "circle-alert",
+        })
+        .size(px(15.))
+        .text_color(if status_label == "Error" {
+            p.bad
         } else {
-            icon(match status_label {
-                "Fetching metadata" | "Smart download · Fetching metadata" => "loader-circle",
-                "Downloading" => "download",
-                "Processing" => "cog",
-                "Paused" => "pause",
-                "Offline" => "wifi-off",
-                "Ready" => "circle-check",
-                _ => "circle-alert",
-            })
-            .size(px(15.))
-            .text_color(if status_label == "Error" {
-                p.bad
-            } else {
-                p.dim
-            })
-            .into_any_element()
-        };
+            p.dim
+        })
+        .into_any_element();
         let status_text = match status_label {
-            "Fetching metadata" | "Smart download · Fetching metadata" => {
-                i18n::t("status-extracting")
-            }
             "Downloading" => i18n::t("status-downloading"),
             "Processing" => i18n::t("status-processing"),
             "Paused" => i18n::t("status-paused"),
@@ -4442,6 +4181,9 @@ impl Screen {
                 .child(self.total.clone())
                 .into_any_element(),
         );
+        let reduce = self.prefs.reduce || cx.reduce_motion();
+        let update_el = updater_ui::status_bar_update_indicator(p, reduce, cx)
+            .map(|el| wrap_dock(3, self.prefs.status_bar.update, el));
         let layout = &self.prefs.status_bar;
         let mut left_items: Vec<AnyElement> = Vec::new();
         let mut right_items: Vec<AnyElement> = Vec::new();
@@ -4460,6 +4202,14 @@ impl Screen {
             match dock {
                 StatusDock::Left => left_items.push(el),
                 StatusDock::Right => right_items.push(el),
+            }
+        }
+        if layout.show_update
+            && let Some(el) = update_el
+        {
+            match layout.update {
+                StatusDock::Left => left_items.push(el),
+                StatusDock::Right => right_items.insert(0, el),
             }
         }
 
@@ -4537,7 +4287,7 @@ impl Render for Screen {
                 c.update_dialog_open
             }
         });
-        let modal_open = self.loading || update_modal_open;
+        let modal_open = update_modal_open;
         let can_open_with_enter = list_focused
             && !editing
             && !modal_open
@@ -4588,6 +4338,11 @@ impl Render for Screen {
             .on_action(cx.listener(|s, _: &Dismiss, w, cx| s.dismiss(w, cx)))
             .when(!modal_open, |d| {
                 d.on_action(cx.listener(|s, _: &NewDownload, w, cx| s.new_download(w, cx)))
+                    .on_action(cx.listener(|s, _: &SmartDownload, w, cx| s.smart_download(w, cx)))
+                    .on_action(
+                        cx.listener(|s, _: &CustomDownload, _, cx| s.open_custom_download(cx)),
+                    )
+                    .on_action(cx.listener(|s, _: &BatchDownload, _, cx| s.open_batch_download(cx)))
                     .on_action(cx.listener(|s, _: &ToggleSidebar, w, cx| s.toggle_sidebar(w, cx)))
                     .on_action(cx.listener(|s, _: &Find, w, cx| s.search(w, cx)))
                     .on_action(cx.listener(|_, _: &Preferences, _, cx| {
@@ -4596,14 +4351,16 @@ impl Render for Screen {
                     .on_action(cx.listener(|s, _: &NextPage, w, cx| {
                         let next = s.page.next_visible_tools(
                             s.prefs.converter.enabled,
-                            s.prefs.terminal.enabled,
+                            s.prefs.compressor.enabled,
+                            s.prefs.terminal.show_in_sidebar,
                         );
                         s.page(next, w, cx)
                     }))
                     .on_action(cx.listener(|s, _: &PreviousPage, w, cx| {
                         let prev = s.page.prev_visible_tools(
                             s.prefs.converter.enabled,
-                            s.prefs.terminal.enabled,
+                            s.prefs.compressor.enabled,
+                            s.prefs.terminal.show_in_sidebar,
                         );
                         s.page(prev, w, cx)
                     }))
@@ -4636,7 +4393,15 @@ impl Render for Screen {
                     if s.selected.len() == 1
                         && let Some(&id) = s.selected.iter().next()
                     {
-                        s.open_completed_job(id, w, cx);
+                        let key = (
+                            if s.page == Page::History {
+                                "history"
+                            } else {
+                                "job"
+                            },
+                            id,
+                        );
+                        s.open_completed_job_with_spinner(key, id, w, cx);
                     }
                 }))
             })
@@ -4666,21 +4431,10 @@ impl Render for Screen {
             .when(self.prefs.status_bar.show_bar, |d| {
                 d.child(self.status(p, radii, cx))
             })
-            .when(self.loading, |d| {
-                d.child(self.metadata_overlay(p, radii, cx))
-            })
             .when(update_modal_open, |d| {
                 d.child(self.update_dialog_overlay(p, radii, cx))
             })
-            .when_some(
-                theme_reveal::overlay(
-                    theme_reveal::RevealWindowKind::Main {
-                        sidebar_w: if small { RAIL_SMALL } else { RAIL_W },
-                    },
-                    cx,
-                ),
-                |d, el| d.child(el),
-            )
+            .when_some(theme_transition::driver(cx), |d, el| d.child(el))
     }
 }
 
@@ -4754,30 +4508,20 @@ mod tests {
 
         // Downloads counts active (Downloading + Processing)
         assert_eq!(
-            count_badge_for_jobs(&jobs, 0, &seen_history, Page::Downloads),
+            count_badge_for_jobs(&jobs, &seen_history, Page::Downloads),
             2
         );
-        // Completed reflects only recent temporary completions, not historical total
+        // Favorites never shows a noisy counter badge
         assert_eq!(
-            count_badge_for_jobs(&jobs, 0, &seen_history, Page::Completed),
+            count_badge_for_jobs(&jobs, &seen_history, Page::Favorites),
             0
         );
-        assert_eq!(
-            count_badge_for_jobs(&jobs, 2, &seen_history, Page::Completed),
-            2
-        );
         // History counts unseen Completed + Failed + Cancelled
-        assert_eq!(
-            count_badge_for_jobs(&jobs, 0, &seen_history, Page::History),
-            3
-        );
+        assert_eq!(count_badge_for_jobs(&jobs, &seen_history, Page::History), 3);
 
         // Marking History as seen clears its badge
         seen_history.extend([4, 5, 6]);
-        assert_eq!(
-            count_badge_for_jobs(&jobs, 0, &seen_history, Page::History),
-            0
-        );
+        assert_eq!(count_badge_for_jobs(&jobs, &seen_history, Page::History), 0);
     }
 
     #[::core::prelude::v1::test]
@@ -4787,14 +4531,15 @@ mod tests {
         assert_eq!(Page::from_stored_or_default("Playlists"), Page::Downloads);
         assert_eq!(Page::from_stored_or_default("other"), Page::Downloads);
         assert_eq!(Page::from_stored_or_default("unknown"), Page::Downloads);
-        assert_eq!(Page::from_stored_or_default("completed"), Page::Completed);
+        assert_eq!(Page::from_stored_or_default("completed"), Page::Downloads);
+        assert_eq!(Page::from_stored_or_default("favorites"), Page::Favorites);
         assert_eq!(Page::from_stored_or_default("History"), Page::History);
         assert_eq!(Page::from_stored_or_default("terminal"), Page::Terminal);
     }
 
     #[::core::prelude::v1::test]
     fn filter_states_and_reset_respect_page_relevance() {
-        assert!(filter_states_for_page(Page::Completed).is_empty());
+        assert!(filter_states_for_page(Page::Favorites).is_empty());
         assert_eq!(
             filter_states_for_page(Page::History),
             &[State::Completed, State::Failed, State::Cancelled]
@@ -4842,24 +4587,36 @@ mod tests {
         assert_eq!(Page::Terminal.next_visible(false), Page::Settings);
         assert_eq!(Page::History.next_visible(true), Page::Compressor);
         assert_eq!(
-            Page::History.next_visible_tools(true, true),
+            Page::History.next_visible_tools(true, true, true),
             Page::Converter
         );
         assert_eq!(
-            Page::Converter.next_visible_tools(true, true),
+            Page::Converter.next_visible_tools(true, true, true),
             Page::Compressor
         );
         assert_eq!(
-            Page::Compressor.next_visible_tools(true, true),
+            Page::Compressor.next_visible_tools(true, true, true),
             Page::Terminal
         );
         assert_eq!(
-            Page::Converter.next_visible_tools(true, false),
+            Page::Converter.next_visible_tools(true, true, false),
             Page::Compressor
         );
         assert_eq!(
-            Page::Compressor.next_visible_tools(true, false),
+            Page::Compressor.next_visible_tools(true, true, false),
+            Page::Settings
+        );
+        assert_eq!(
+            Page::History.next_visible_tools(false, false, true),
             Page::Terminal
+        );
+        assert_eq!(
+            Page::History.next_visible_tools(false, false, false),
+            Page::Settings
+        );
+        assert_eq!(
+            Page::Settings.prev_visible_tools(false, true, false),
+            Page::Compressor
         );
     }
 
@@ -4882,10 +4639,7 @@ mod tests {
     fn contextual_search_placeholders_cover_all_pages_in_both_locales() {
         i18n::set_locale(i18n::Locale::EnUs);
         assert_eq!(Page::Downloads.search_placeholder(), "Search downloads");
-        assert_eq!(
-            Page::Completed.search_placeholder(),
-            "Search completed downloads"
-        );
+        assert_eq!(Page::Favorites.search_placeholder(), "Search favorites");
         assert_eq!(Page::History.search_placeholder(), "Search history");
         assert_eq!(Page::Terminal.search_placeholder(), "Search terminal");
         assert_eq!(Page::Converter.search_placeholder(), "Search conversions");
@@ -4893,7 +4647,7 @@ mod tests {
 
         i18n::set_locale(i18n::Locale::PtBr);
         assert_eq!(Page::Downloads.search_placeholder(), "Pesquisar downloads");
-        assert_eq!(Page::Completed.search_placeholder(), "Pesquisar concluídos");
+        assert_eq!(Page::Favorites.search_placeholder(), "Pesquisar favoritos");
         assert_eq!(Page::History.search_placeholder(), "Pesquisar no histórico");
         assert_eq!(Page::Terminal.search_placeholder(), "Pesquisar no terminal");
         assert_eq!(Page::Converter.search_placeholder(), "Pesquisar conversões");
@@ -4901,6 +4655,19 @@ mod tests {
             Page::Compressor.search_placeholder(),
             "Pesquisar compressões"
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn expandable_search_pill_interpolates_without_overshoot_or_clipping() {
+        assert_eq!(search_pill_width_at(0.0, 860.), SEARCH_PILL_COLLAPSED_W);
+        assert_eq!(search_pill_width_at(1.0, 860.), SEARCH_PILL_EXPANDED_W);
+        assert_eq!(search_pill_width_at(-0.5, 860.), SEARCH_PILL_COLLAPSED_W);
+        assert_eq!(search_pill_width_at(1.5, 860.), SEARCH_PILL_EXPANDED_W);
+        let mid = search_pill_width_at(0.5, 860.);
+        assert!(mid > SEARCH_PILL_COLLAPSED_W && mid < SEARCH_PILL_EXPANDED_W);
+        // Narrow pane clamps gracefully instead of pushing title or filter button.
+        let narrow = search_pill_width_at(1.0, 340.);
+        assert!((150. ..SEARCH_PILL_EXPANDED_W).contains(&narrow));
     }
 
     #[::core::prelude::v1::test]

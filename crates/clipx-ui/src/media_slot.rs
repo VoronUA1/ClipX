@@ -68,7 +68,6 @@ pub(crate) struct MediaSlotStyle {
     pub outer_height: f32,
     pub thumb_size: f32,
     pub radius: f32,
-    pub inner_radius: f32,
     pub pad_x: f32,
     pub pad_y: f32,
     pub action_pad_r: f32,
@@ -83,7 +82,6 @@ impl MediaSlotSize {
                 outer_height: 112.0,
                 thumb_size: 110.0,
                 radius: 10.0,
-                inner_radius: 9.0,
                 pad_x: 16.0,
                 pad_y: 10.0,
                 action_pad_r: 14.0,
@@ -94,7 +92,6 @@ impl MediaSlotSize {
                 outer_height: 98.0,
                 thumb_size: 96.0,
                 radius: 10.0,
-                inner_radius: 9.0,
                 pad_x: 14.0,
                 pad_y: 8.0,
                 action_pad_r: 12.0,
@@ -105,7 +102,6 @@ impl MediaSlotSize {
                 outer_height: 78.0,
                 thumb_size: 76.0,
                 radius: 8.0,
-                inner_radius: 7.0,
                 pad_x: 12.0,
                 pad_y: 6.0,
                 action_pad_r: 12.0,
@@ -116,7 +112,6 @@ impl MediaSlotSize {
                 outer_height: 72.0,
                 thumb_size: 70.0,
                 radius: 10.0,
-                inner_radius: 9.0,
                 pad_x: 14.0,
                 pad_y: 6.0,
                 action_pad_r: 12.0,
@@ -127,7 +122,6 @@ impl MediaSlotSize {
                 outer_height: 54.0,
                 thumb_size: 52.0,
                 radius: 8.0,
-                inner_radius: 7.0,
                 pad_x: 10.0,
                 pad_y: 4.0,
                 action_pad_r: 10.0,
@@ -139,32 +133,28 @@ impl MediaSlotSize {
 }
 
 fn full_bleed_frame(style: MediaSlotStyle, p: Palette) -> Div {
-    row()
+    div()
         .relative()
+        .flex()
+        .items_center()
         .justify_center()
-        .size(px(style.thumb_size))
+        .h_full()
+        .w(px(style.thumb_size))
         .flex_shrink_0()
-        .rounded_tl(px(style.inner_radius))
-        .rounded_bl(px(style.inner_radius))
-        .rounded_tr(px(0.))
-        .rounded_br(px(0.))
+        .rounded(px(0.))
         .overflow_hidden()
         .bg(p.hover)
         .text_color(p.dim)
 }
 
-fn full_bleed_image(path: &Path, style: MediaSlotStyle) -> Img {
+fn full_bleed_image(path: &Path, _style: MediaSlotStyle) -> Img {
     img(path.to_owned())
         .size_full()
-        .rounded_tl(px(style.inner_radius))
-        .rounded_bl(px(style.inner_radius))
-        .rounded_tr(px(0.))
-        .rounded_br(px(0.))
+        .rounded(px(0.))
         .object_fit(ObjectFit::Cover)
 }
 
-/// Renders a full-bleed 1:1 square thumbnail matching the outer slot's left rounded contour
-/// with straight inner right corners and zero external margin or border.
+/// Renders a sharp-cornered square 1:1 thumbnail flush with the rectangular media slot.
 pub(crate) fn full_bleed_thumbnail(
     path: &Path,
     fallback_glyph: &'static str,
@@ -237,8 +227,151 @@ pub(crate) fn full_bleed_availability_thumbnail(
         .into_any_element()
 }
 
-/// Shared rounded media slot container. Places the selection accent indicator along the
-/// thumbnail-to-info seam so it never covers the full-bleed thumbnail or escapes rounded corners.
+/// Combines a slot thumbnail with an optional centered overlay action while filling 100%
+/// of the slot's inner height without any top or bottom gap at any DPI scale factor.
+pub(crate) fn thumbnail_with_overlay(
+    thumb: AnyElement,
+    style: MediaSlotStyle,
+    overlay: Option<AnyElement>,
+) -> AnyElement {
+    div()
+        .relative()
+        .h_full()
+        .w(px(style.thumb_size))
+        .flex_shrink_0()
+        .child(thumb)
+        .when_some(overlay, |d, el| d.child(el))
+        .into_any_element()
+}
+
+/// Transparent centered Open File / Play icon overlay rendered over a media slot thumbnail.
+/// Fades smoothly (~150 ms, respecting Reduce Motion) with no fill, background, border,
+/// circular container, hover surface, scale, glow, or displacement. While `loading` is true,
+/// replaces the icon with a minimalist circular spinner and ignores duplicate clicks.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn thumbnail_play_overlay(
+    btn_id: impl Into<ElementId>,
+    anim_id: (&'static str, usize),
+    glyph: &'static str,
+    tooltip_label: String,
+    style: MediaSlotStyle,
+    visible: bool,
+    loading: bool,
+    reduce: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let hit_sz = (style.thumb_size * 0.68).clamp(40.0, 68.0);
+    let icon_sz = (style.thumb_size * 0.30).clamp(18.0, 28.0);
+    let shown = visible || loading;
+    let glyph_el: AnyElement = if loading {
+        let spinner = icon("loader-circle")
+            .size(px(icon_sz))
+            .text_color(gpui::white());
+        if !reduce {
+            spinner
+                .with_animation(
+                    (anim_id.0, anim_id.1.wrapping_add(1_000_000_000)),
+                    Animation::new(std::time::Duration::from_millis(800)).repeat(),
+                    |i, t| i.rotate(Radians(t * std::f32::consts::TAU)),
+                )
+                .into_any_element()
+        } else {
+            spinner.into_any_element()
+        }
+    } else {
+        icon(glyph)
+            .size(px(icon_sz))
+            .text_color(gpui::white())
+            .into_any_element()
+    };
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id(btn_id)
+                .size(px(hit_sz))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(!loading, |d| {
+                    d.cursor_pointer()
+                        .tooltip(crate::widgets::tooltip(tooltip_label))
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |ev, w, cx| {
+                    cx.stop_propagation();
+                    if !loading {
+                        on_click(ev, w, cx);
+                    }
+                })
+                .with_spring(
+                    anim_id,
+                    link_bar_spring(if shown { 1. } else { 0. }, reduce),
+                    move |d, t| d.opacity(t.clamp(0., 1.)),
+                )
+                .child(glyph_el),
+        )
+        .into_any_element()
+}
+
+/// Full-bleed continuous media list row without outer margins, gaps, or outer rounding.
+/// Preserves the exact inner slot height, sharp rectangular thumbnail corners,
+/// and inner content padding. The continuous rectangular selection bar sits along the
+/// thumbnail-to-info seam so it never clips or covers the thumbnail.
+pub(crate) fn media_slot_list_row_interactive(
+    id: impl Into<ElementId>,
+    style: MediaSlotStyle,
+    selected: bool,
+    interactive: bool,
+    p: Palette,
+) -> Stateful<Div> {
+    row()
+        .id(id)
+        .relative()
+        .items_stretch()
+        .w_full()
+        .flex_shrink_0()
+        .h(px(style.outer_height))
+        .overflow_hidden()
+        .border_b_1()
+        .border_color(p.line.opacity(0.55))
+        .bg(if selected {
+            p.selected
+        } else {
+            gpui::transparent_black()
+        })
+        .when(interactive, |d| d.cursor_pointer())
+        .when(interactive && !selected, |d| d.hover(|d| d.bg(p.hover)))
+        .focus(|d| d.bg(p.selected))
+        .when(selected, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(style.thumb_size))
+                    .top_0()
+                    .bottom_0()
+                    .w(px(3.))
+                    .bg(p.accent),
+            )
+        })
+}
+
+pub(crate) fn media_slot_list_row(
+    id: impl Into<ElementId>,
+    style: MediaSlotStyle,
+    selected: bool,
+    p: Palette,
+) -> Stateful<Div> {
+    media_slot_list_row_interactive(id, style, selected, true, p)
+}
+
+/// Shared rounded media slot container for standalone single-item preview cards. Places the
+/// selection accent indicator along the thumbnail-to-info seam so it never covers the thumbnail.
 pub(crate) fn media_slot_card_interactive(
     id: impl Into<ElementId>,
     style: MediaSlotStyle,
@@ -249,6 +382,7 @@ pub(crate) fn media_slot_card_interactive(
     row()
         .id(id)
         .relative()
+        .items_stretch()
         .w_full()
         .flex_shrink_0()
         .h(px(style.outer_height))
@@ -308,9 +442,9 @@ pub(crate) fn media_slot_content(
         .when_some(actions, |d, act| d.child(act))
 }
 
-/// Transparent spacing wrapper so adjacent rounded media slots never sit on a rectangular band.
+/// Zero-margin full-width slot wrapper for continuous media lists.
 pub(crate) fn media_slot_wrapper(slot: impl IntoElement) -> Div {
-    div().w_full().px_4().py(px(4.)).child(slot)
+    div().w_full().child(slot)
 }
 
 #[cfg(test)]
@@ -318,7 +452,7 @@ mod tests {
     use super::*;
 
     #[::core::prelude::v1::test]
-    fn all_media_slot_sizes_keep_exact_square_thumbnails_and_inner_radius() {
+    fn all_media_slot_sizes_keep_exact_square_thumbnails_without_inner_rounding() {
         for preset in [
             MediaSlotSize::Feature,
             MediaSlotSize::Regular,
@@ -332,18 +466,41 @@ mod tests {
                 s.outer_height - 2.0,
                 "square 1:1 in {preset:?}"
             );
-            assert_eq!(
-                s.inner_radius,
-                s.radius - 1.0,
-                "inner contour in {preset:?}"
-            );
             assert!(s.pad_x >= 10.0, "horizontal padding in {preset:?}");
             assert!(s.pad_y >= 4.0, "vertical padding in {preset:?}");
             assert!(
                 s.sel_inset_y * 2.0 < s.thumb_size,
                 "seam bar fits in {preset:?}"
             );
+            let hit = (s.thumb_size * 0.68).clamp(40.0, 68.0);
+            let ic = (s.thumb_size * 0.30).clamp(18.0, 28.0);
+            assert!(
+                hit <= s.thumb_size && ic < hit,
+                "overlay proportions fit in {preset:?}"
+            );
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn filled_play_icon_asset_is_embedded_and_solid() {
+        let bytes = Assets
+            .load("icons/play-filled.svg")
+            .expect("Assets::load must succeed")
+            .expect("icons/play-filled.svg must be embedded");
+        let svg = std::str::from_utf8(&bytes).expect("play-filled.svg must be valid UTF-8");
+        assert!(svg.contains("fill=\"currentColor\""));
+        assert!(svg.contains("M5 5a2 2 0 0 1 3.008-1.728"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn filled_star_icon_asset_is_embedded_and_solid() {
+        let bytes = Assets
+            .load("icons/star-filled.svg")
+            .expect("Assets::load must succeed")
+            .expect("icons/star-filled.svg must be embedded");
+        let svg = std::str::from_utf8(&bytes).expect("star-filled.svg must be valid UTF-8");
+        assert!(svg.contains("fill=\"currentColor\""));
+        assert!(svg.contains("M11.525 2.295"));
     }
 
     #[::core::prelude::v1::test]

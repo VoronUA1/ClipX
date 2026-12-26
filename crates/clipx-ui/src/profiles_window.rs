@@ -1987,10 +1987,7 @@ impl Render for ProfilesView {
             }))
             .child(sidebar)
             .child(right_pane)
-            .when_some(
-                theme_reveal::overlay(theme_reveal::RevealWindowKind::Secondary, cx),
-                |d, el| d.child(el),
-            )
+            .when_some(theme_transition::driver(cx), |d, el| d.child(el))
     }
 }
 

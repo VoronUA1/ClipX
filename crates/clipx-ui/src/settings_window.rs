@@ -23,9 +23,12 @@ pub(crate) enum SettingsCategory {
     Advanced,
     BehaviorSub,
     PostProcSub,
-    ToolsSub,
     Tools,
-    Terminal,
+    ToolsGeneralSub,
+    ToolsConverterSub,
+    ToolsCompressorSub,
+    ToolsTerminalSub,
+    ToolsDiagnosticsSub,
     About,
     AboutUpdatesSub,
     AboutBuiltWithSub,
@@ -43,7 +46,6 @@ pub(crate) enum SettingsPage {
     Network,
     Advanced,
     Tools,
-    Terminal,
     About,
 }
 
@@ -68,11 +70,13 @@ impl SettingsCategory {
                 SettingsPage::Storage
             }
             Self::Network => SettingsPage::Network,
-            Self::Advanced | Self::BehaviorSub | Self::PostProcSub | Self::ToolsSub => {
-                SettingsPage::Advanced
-            }
-            Self::Tools => SettingsPage::Tools,
-            Self::Terminal => SettingsPage::Terminal,
+            Self::Advanced | Self::BehaviorSub | Self::PostProcSub => SettingsPage::Advanced,
+            Self::Tools
+            | Self::ToolsGeneralSub
+            | Self::ToolsConverterSub
+            | Self::ToolsCompressorSub
+            | Self::ToolsTerminalSub
+            | Self::ToolsDiagnosticsSub => SettingsPage::Tools,
             Self::About
             | Self::AboutUpdatesSub
             | Self::AboutBuiltWithSub
@@ -100,7 +104,11 @@ impl SettingsCategory {
             Self::StorageUsageSub => 1,
             Self::Advanced | Self::BehaviorSub => 0,
             Self::PostProcSub => 1,
-            Self::ToolsSub => 2,
+            Self::Tools | Self::ToolsGeneralSub => 0,
+            Self::ToolsConverterSub => 1,
+            Self::ToolsCompressorSub => 2,
+            Self::ToolsTerminalSub => 3,
+            Self::ToolsDiagnosticsSub => 4,
             Self::About | Self::AboutUpdatesSub => 1,
             Self::AboutBuiltWithSub => 2,
             Self::AboutBuildInfoSub => 3,
@@ -116,8 +124,7 @@ impl SettingsCategory {
             (SettingsPage::Appearance, 2) => Self::MetaSub,
             (SettingsPage::Appearance, _) => Self::StatusBarSub,
             (SettingsPage::Advanced, 0) => Self::BehaviorSub,
-            (SettingsPage::Advanced, 1) => Self::PostProcSub,
-            (SettingsPage::Advanced, _) => Self::ToolsSub,
+            (SettingsPage::Advanced, _) => Self::PostProcSub,
             (SettingsPage::About, 0) => Self::AboutUpdatesSub,
             (SettingsPage::About, 1) => Self::AboutBuiltWithSub,
             (SettingsPage::About, 2) => Self::AboutBuildInfoSub,
@@ -133,8 +140,11 @@ impl SettingsCategory {
             (SettingsPage::Storage, 0) => Self::StorageDiskSpaceSub,
             (SettingsPage::Storage, _) => Self::StorageUsageSub,
             (SettingsPage::Network, _) => Self::Network,
-            (SettingsPage::Tools, _) => Self::Tools,
-            (SettingsPage::Terminal, _) => Self::Terminal,
+            (SettingsPage::Tools, 0) => Self::ToolsGeneralSub,
+            (SettingsPage::Tools, 1) => Self::ToolsConverterSub,
+            (SettingsPage::Tools, 2) => Self::ToolsCompressorSub,
+            (SettingsPage::Tools, 3) => Self::ToolsTerminalSub,
+            (SettingsPage::Tools, _) => Self::ToolsDiagnosticsSub,
         }
     }
 
@@ -161,9 +171,12 @@ impl SettingsCategory {
             Self::Advanced => i18n::t("settings-cat-advanced"),
             Self::BehaviorSub => i18n::t("settings-sub-behavior"),
             Self::PostProcSub => i18n::t("settings-sub-postprocessing"),
-            Self::ToolsSub => i18n::t("settings-sub-tools"),
             Self::Tools => i18n::t("settings-cat-tools"),
-            Self::Terminal => i18n::t("settings-cat-terminal"),
+            Self::ToolsGeneralSub => i18n::t("settings-sub-tools-general"),
+            Self::ToolsConverterSub => i18n::t("settings-sub-tools-converter"),
+            Self::ToolsCompressorSub => i18n::t("settings-sub-tools-compressor"),
+            Self::ToolsTerminalSub => i18n::t("settings-sub-terminal"),
+            Self::ToolsDiagnosticsSub => i18n::t("settings-sub-tools-diagnostics"),
             Self::About => i18n::t("settings-cat-about"),
             Self::AboutUpdatesSub => i18n::t("settings-section-updates"),
             Self::AboutBuiltWithSub => i18n::t("about-built-with"),
@@ -175,7 +188,7 @@ impl SettingsCategory {
     /// Additional EN/PT search terms reflecting where options actually live.
     pub fn search_keywords(self) -> &'static str {
         match self {
-            Self::General => "language idioma clipboard notifications minimize double click enter",
+            Self::General => "language idioma clipboard minimize double click enter",
             Self::Appearance => {
                 "theme tema accent cor font fonte typography tipografia metadata status"
             }
@@ -190,7 +203,7 @@ impl SettingsCategory {
             Self::Notifications => "notifications notificacoes",
             Self::Downloads => "downloads folder pasta limit retry organize profile perfil smart",
             Self::DownloadsGeneralSub => {
-                "downloads general geral folder pasta limit retry auto organize behavior comportamento new novo"
+                "downloads general geral paste colar clipboard url link folder pasta limit retry auto organize behavior comportamento new novo"
             }
             Self::DownloadsProfilesSub => {
                 "smart download profile perfil profiles perfis active ativo manage gerenciar"
@@ -217,17 +230,30 @@ impl SettingsCategory {
                 "storage armazenamento usage uso videos audio playlists other outros cache temporary temporarios total"
             }
             Self::Network => "network rede proxy speed timeout retries",
-            Self::Advanced => "advanced avancado behavior post processing tools diagnostics",
+            Self::Advanced => "advanced avancado behavior post processing",
             Self::BehaviorSub => {
                 "behavior comportamento resume partial filenames embed metadata thumbnail subtitles"
             }
             Self::PostProcSub => "post processing ffmpeg audio quality codec threads",
-            Self::ToolsSub => "tools ferramentas ytdlp ffmpeg ffprobe diagnostics",
-            Self::Tools => "tools ferramentas converter compressor terminal",
-            Self::Terminal => "terminal logs scrollback wrap",
+            Self::Tools => {
+                "tools ferramentas converter conversor compressor terminal diagnostics diagnostico"
+            }
+            Self::ToolsGeneralSub => {
+                "tools ferramentas general geral show exibir converter conversor compressor terminal sidebar acceleration aceleracao concurrent simultaneas"
+            }
+            Self::ToolsConverterSub => {
+                "converter conversor folder pasta output destino converted convertidas"
+            }
+            Self::ToolsCompressorSub => {
+                "compressor folder pasta output destino compressed comprimidas"
+            }
+            Self::ToolsTerminalSub => "terminal logs scrollback wrap auto scroll font verbose",
+            Self::ToolsDiagnosticsSub => {
+                "tools ferramentas diagnostics diagnostico ytdlp ffmpeg ffprobe default folder logs cache thumbnail update atualizar copy copiar"
+            }
             Self::About => "about sobre version versao clipx",
             Self::AboutUpdatesSub => {
-                "updates atualizacoes check automatically last checked preview"
+                "updates atualizacoes check verificar automatically automaticamente download baixar install instalar restart reiniciar channel canal stable estavel version versao last checked ultima verificacao preview"
             }
             Self::AboutBuiltWithSub => {
                 "built with desenvolvido rust gpui ytdlp ffmpeg tokio sqlite"
@@ -252,7 +278,6 @@ impl SettingsCategory {
             Self::Network => Some("globe"),
             Self::Advanced => Some("sliders-horizontal"),
             Self::Tools => Some("wrench"),
-            Self::Terminal => Some("terminal"),
             Self::About => Some("info"),
             _ => None,
         }
@@ -266,6 +291,7 @@ pub(crate) struct SettingsUiState {
     pub downloads_open: bool,
     pub storage_open: bool,
     pub advanced_open: bool,
+    pub tools_open: bool,
     pub about_open: bool,
 }
 
@@ -277,6 +303,7 @@ impl Default for SettingsUiState {
             downloads_open: false,
             storage_open: false,
             advanced_open: false,
+            tools_open: false,
             about_open: false,
         }
     }
@@ -288,6 +315,7 @@ pub(crate) struct SettingsView {
     pub downloads_open: bool,
     pub storage_open: bool,
     pub advanced_open: bool,
+    pub tools_open: bool,
     pub about_open: bool,
     pub search: Entity<InputState>,
     pub scroll: ScrollHandle,
@@ -319,6 +347,7 @@ impl SettingsView {
             downloads_open: saved.downloads_open,
             storage_open: saved.storage_open,
             advanced_open: saved.advanced_open,
+            tools_open: saved.tools_open,
             about_open: saved.about_open,
             search,
             scroll: ScrollHandle::new(),
@@ -335,6 +364,7 @@ impl SettingsView {
             downloads_open: self.downloads_open,
             storage_open: self.storage_open,
             advanced_open: self.advanced_open,
+            tools_open: self.tools_open,
             about_open: self.about_open,
         };
     }
@@ -348,6 +378,7 @@ impl SettingsView {
                 | SettingsCategory::Downloads
                 | SettingsCategory::Storage
                 | SettingsCategory::Advanced
+                | SettingsCategory::Tools
                 | SettingsCategory::About
         );
         if is_parent {
@@ -356,6 +387,7 @@ impl SettingsView {
                 SettingsCategory::Downloads => self.downloads_open = !self.downloads_open,
                 SettingsCategory::Storage => self.storage_open = !self.storage_open,
                 SettingsCategory::Advanced => self.advanced_open = !self.advanced_open,
+                SettingsCategory::Tools => self.tools_open = !self.tools_open,
                 SettingsCategory::About => self.about_open = !self.about_open,
                 _ => {}
             }
@@ -371,6 +403,9 @@ impl SettingsView {
             if new_page == SettingsPage::Storage {
                 self.storage_open = true;
             }
+            if new_page == SettingsPage::Tools {
+                self.tools_open = true;
+            }
             if new_page == SettingsPage::About {
                 self.about_open = true;
             }
@@ -382,6 +417,7 @@ impl SettingsView {
                     && cat != SettingsCategory::DownloadsGeneralSub)
                 || (new_page == SettingsPage::Storage
                     && cat != SettingsCategory::StorageDiskSpaceSub)
+                || (new_page == SettingsPage::Tools && cat != SettingsCategory::ToolsGeneralSub)
             {
                 self.scroll.scroll_to_top_of_item(cat.anchor_index());
             } else {
@@ -404,7 +440,8 @@ impl SettingsView {
             SettingsPage::Appearance => (0usize, 4usize),
             SettingsPage::Downloads => (0usize, 6usize),
             SettingsPage::Storage => (0usize, 2usize),
-            SettingsPage::Advanced => (0usize, 3usize),
+            SettingsPage::Advanced => (0usize, 2usize),
+            SettingsPage::Tools => (0usize, 5usize),
             SettingsPage::About => (1usize, 4usize),
             _ => return,
         };
@@ -606,11 +643,18 @@ fn breadcrumb_segments(cat: SettingsCategory) -> Vec<SharedString> {
             SettingsCategory::Storage.label().into(),
             cat.label().into(),
         ],
-        SettingsCategory::BehaviorSub
-        | SettingsCategory::PostProcSub
-        | SettingsCategory::ToolsSub => vec![
+        SettingsCategory::BehaviorSub | SettingsCategory::PostProcSub => vec![
             root,
             SettingsCategory::Advanced.label().into(),
+            cat.label().into(),
+        ],
+        SettingsCategory::ToolsGeneralSub
+        | SettingsCategory::ToolsConverterSub
+        | SettingsCategory::ToolsCompressorSub
+        | SettingsCategory::ToolsTerminalSub
+        | SettingsCategory::ToolsDiagnosticsSub => vec![
+            root,
+            SettingsCategory::Tools.label().into(),
             cat.label().into(),
         ],
         SettingsCategory::AboutUpdatesSub
@@ -759,14 +803,11 @@ impl Render for SettingsView {
         if show(SettingsCategory::Network) {
             tree = tree.child(self.nav_row(SettingsCategory::Network, false, None, p, reduce, cx));
         }
-        let adv_subs: Vec<SettingsCategory> = [
-            SettingsCategory::BehaviorSub,
-            SettingsCategory::PostProcSub,
-            SettingsCategory::ToolsSub,
-        ]
-        .into_iter()
-        .filter(|&c| show(c))
-        .collect();
+        let adv_subs: Vec<SettingsCategory> =
+            [SettingsCategory::BehaviorSub, SettingsCategory::PostProcSub]
+                .into_iter()
+                .filter(|&c| show(c))
+                .collect();
         if show(SettingsCategory::Advanced) || !adv_subs.is_empty() {
             let open = self.advanced_open || !query_lower.is_empty();
             tree = tree.child(self.nav_row(
@@ -788,11 +829,30 @@ impl Render for SettingsView {
                 ));
             }
         }
-        if show(SettingsCategory::Tools) {
-            tree = tree.child(self.nav_row(SettingsCategory::Tools, false, None, p, reduce, cx));
-        }
-        if show(SettingsCategory::Terminal) {
-            tree = tree.child(self.nav_row(SettingsCategory::Terminal, false, None, p, reduce, cx));
+        let tools_subs: Vec<SettingsCategory> = [
+            SettingsCategory::ToolsGeneralSub,
+            SettingsCategory::ToolsConverterSub,
+            SettingsCategory::ToolsCompressorSub,
+            SettingsCategory::ToolsTerminalSub,
+            SettingsCategory::ToolsDiagnosticsSub,
+        ]
+        .into_iter()
+        .filter(|&c| show(c))
+        .collect();
+        if show(SettingsCategory::Tools) || !tools_subs.is_empty() {
+            let open = self.tools_open || !query_lower.is_empty();
+            tree =
+                tree.child(self.nav_row(SettingsCategory::Tools, false, Some(open), p, reduce, cx));
+            if !tools_subs.is_empty() {
+                tree = tree.child(self.animated_sub_list(
+                    "settings-sub-tools",
+                    open,
+                    tools_subs,
+                    p,
+                    reduce,
+                    cx,
+                ));
+            }
         }
         let about_subs: Vec<SettingsCategory> = [
             SettingsCategory::AboutUpdatesSub,
@@ -991,10 +1051,7 @@ impl Render for SettingsView {
             }))
             .child(sidebar)
             .child(right_pane)
-            .when_some(
-                theme_reveal::overlay(theme_reveal::RevealWindowKind::Settings, cx),
-                |d, el| d.child(el),
-            )
+            .when_some(theme_transition::driver(cx), |d, el| d.child(el))
     }
 }
 
@@ -1080,6 +1137,33 @@ fn resolve_scroll_spy_section(
 fn close_settings_window(w: &mut Window, cx: &mut App) {
     cx.global_mut::<AppController>().settings_window = None;
     w.remove_window();
+}
+
+pub(crate) fn open_settings_at(cat: SettingsCategory, cx: &mut App) {
+    {
+        let ui = &mut cx.global_mut::<AppController>().settings_ui;
+        ui.category = cat;
+        if cat.page() == SettingsPage::About {
+            ui.about_open = true;
+        }
+    }
+    if let Some(handle) = cx.global::<AppController>().settings_window {
+        if handle
+            .update(cx, |root, w, cx| {
+                #[cfg(not(target_os = "linux"))]
+                cx.activate(true);
+                w.activate_window();
+                if let Ok(view) = root.view().clone().downcast::<SettingsView>() {
+                    view.update(cx, |s, cx| s.select_category(cat, cx));
+                }
+            })
+            .is_ok()
+        {
+            return;
+        }
+        cx.global_mut::<AppController>().settings_window = None;
+    }
+    open_settings_window(cx);
 }
 
 pub(crate) fn open_settings_window(cx: &mut App) {
@@ -1366,7 +1450,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn breadcrumb_tracks_top_level_and_nested_categories() {
-        use super::{SettingsCategory, breadcrumb_segments};
+        use super::{SettingsCategory, SettingsPage, breadcrumb_segments};
         assert_eq!(breadcrumb_segments(SettingsCategory::General).len(), 2);
         assert_eq!(breadcrumb_segments(SettingsCategory::Downloads).len(), 2);
         for sub in [
@@ -1385,6 +1469,42 @@ mod tests {
         assert_eq!(breadcrumb_segments(SettingsCategory::ThemeSub).len(), 3);
         assert_eq!(breadcrumb_segments(SettingsCategory::FontsSub).len(), 3);
         assert_eq!(breadcrumb_segments(SettingsCategory::PostProcSub).len(), 3);
+        for (ix, sub) in [
+            SettingsCategory::ToolsGeneralSub,
+            SettingsCategory::ToolsConverterSub,
+            SettingsCategory::ToolsCompressorSub,
+            SettingsCategory::ToolsTerminalSub,
+            SettingsCategory::ToolsDiagnosticsSub,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(sub.anchor_index(), ix);
+            assert_eq!(sub.page(), SettingsPage::Tools);
+            assert_eq!(
+                SettingsCategory::from_page_anchor(SettingsPage::Tools, ix),
+                sub
+            );
+            let trail = breadcrumb_segments(sub);
+            assert_eq!(trail.len(), 3);
+            assert_eq!(trail[1].as_ref(), SettingsCategory::Tools.label());
+            assert_eq!(trail[2].as_ref(), sub.label());
+        }
+        assert!(
+            !SettingsCategory::General
+                .search_keywords()
+                .contains("notifications")
+        );
+        assert!(
+            !SettingsCategory::Advanced
+                .search_keywords()
+                .contains("diagnostics")
+        );
+        assert!(
+            SettingsCategory::ToolsDiagnosticsSub
+                .search_keywords()
+                .contains("diagnostics")
+        );
         assert_eq!(
             breadcrumb_segments(SettingsCategory::AboutUpdatesSub).len(),
             3

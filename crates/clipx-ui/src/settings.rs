@@ -15,7 +15,6 @@ impl Screen {
             SettingsPage::Network,
             SettingsPage::Advanced,
             SettingsPage::Tools,
-            SettingsPage::Terminal,
             SettingsPage::About,
         ] {
             sections.extend(self.settings_sections(page, p, cx));
@@ -212,12 +211,6 @@ impl Screen {
                             Some(i18n::t("pref-clipboard-info"))
                         ))
                         .child(toggle!(
-                            notifications,
-                            "notifications",
-                            i18n::t("pref-notifications"),
-                            Some(i18n::t("pref-notifications-info"))
-                        ))
-                        .child(toggle!(
                             minimize,
                             "minimize",
                             i18n::t("pref-minimize"),
@@ -267,7 +260,7 @@ impl Screen {
                     i18n::t("pref-theme"),
                     None,
                     current_pref != default_pref,
-                    theme_reveal::track_theme_selector_anchor(choices(
+                    choices(
                         "theme",
                         theme_current,
                         theme_labels,
@@ -284,7 +277,7 @@ impl Screen {
                             }
                             s.save(cx);
                         },
-                    ))
+                    )
                     .into_any_element(),
                     p,
                     cx,
@@ -510,6 +503,11 @@ impl Screen {
                             "sb-speed",
                             i18n::t("pref-sb-speed")
                         ))
+                        .child(status_vis_toggle!(
+                            show_update,
+                            "sb-update",
+                            i18n::t("pref-sb-update")
+                        ))
                         .child(Self::preference(
                             "reset-statusbar",
                             i18n::t("pref-sb-reset"),
@@ -664,6 +662,12 @@ impl Screen {
                 let general_section =
                     flat_group!(i18n::t("settings-sub-downloads-general"), |d: Div| d
                         .child(behavior_row)
+                        .child(toggle!(
+                            auto_paste_links,
+                            "auto-paste-links",
+                            i18n::t("pref-auto-paste-links"),
+                            Some(i18n::t("pref-auto-paste-links-info"))
+                        ))
                         .child(preference!(
                             folder,
                             "folder",
@@ -970,13 +974,8 @@ impl Screen {
                     cx,
                     |s, _, _| s.prefs.ffmpeg_threads = 0,
                 );
-                let update_tip = if self.tools.ytdlp_can_update {
-                    i18n::t("pref-update-ytdlp")
-                } else {
-                    i18n::t("tool-system-managed")
-                };
 
-                // Anchor 0: Download behavior · Anchor 1: Post-processing · Anchor 2: Tools & diagnostics
+                // Anchor 0: Download behavior · Anchor 1: Post-processing
                 vec![
                     flat_group!(i18n::t("settings-sub-behavior"), |d: Div| d
                         .child(toggle!(
@@ -1049,7 +1048,471 @@ impl Screen {
                             ["Auto", "mp3", "aac", "opus", "flac", "vorbis"]
                         ))
                         .child(threads_row)),
-                    flat_group!(i18n::t("settings-sub-tools"), |d: Div| d
+                ]
+            }
+
+            SettingsPage::Tools => {
+                let conv_lbl = i18n::t("settings-tools-converter-enabled");
+                let cmp_lbl = i18n::t("settings-tools-compressor-enabled");
+                let term_lbl = i18n::t("settings-tools-terminal-enabled");
+                let cur_out = if prefs.converter.output_dir.as_os_str().is_empty() {
+                    clipx_platform::default_converted_dir()
+                        .display()
+                        .to_string()
+                } else {
+                    prefs.converter.output_dir.display().to_string()
+                };
+                let cur_cmp_out = if prefs.compressor.output_dir.as_os_str().is_empty() {
+                    clipx_platform::default_compressed_dir()
+                        .display()
+                        .to_string()
+                } else {
+                    prefs.compressor.output_dir.display().to_string()
+                };
+                let cur_accel = prefs.converter.accel_mode;
+                let accel_lbl = match cur_accel {
+                    AccelMode::Auto => i18n::t("conv-accel-auto"),
+                    AccelMode::Hardware => i18n::t("conv-accel-hw"),
+                    AccelMode::Software => i18n::t("conv-accel-sw"),
+                };
+                let cur_max = prefs.converter.max_concurrent.clamp(1, 8);
+                let accel_opts = vec![
+                    i18n::t("conv-accel-auto"),
+                    i18n::t("conv-accel-hw"),
+                    i18n::t("conv-accel-sw"),
+                ];
+                let accel_dd = choices("settings-conv-accel", accel_lbl, accel_opts, cx, {
+                    move |s, i, _, cx| {
+                        let mode = match i {
+                            1 => AccelMode::Hardware,
+                            2 => AccelMode::Software,
+                            _ => AccelMode::Auto,
+                        };
+                        s.prefs.converter.accel_mode = mode;
+                        s.converter.defaults.accel_mode = mode;
+                        s.converter
+                            .send(clipx_converter::ConverterRequest::UpdateSettings(Box::new(
+                                s.prefs.clone(),
+                            )));
+                        s.compressor
+                            .send(clipx_compressor::CompressorRequest::UpdateSettings(
+                                Box::new(s.prefs.clone()),
+                            ));
+                        s.save(cx);
+                    }
+                });
+                let max_opts: Vec<String> = (1..=8usize).map(|n| n.to_string()).collect();
+                let max_dd = choices(
+                    "settings-conv-max",
+                    cur_max.to_string(),
+                    max_opts,
+                    cx,
+                    move |s, i, _, cx| {
+                        s.prefs.converter.max_concurrent = (i + 1).clamp(1, 8);
+                        s.converter
+                            .send(clipx_converter::ConverterRequest::UpdateSettings(Box::new(
+                                s.prefs.clone(),
+                            )));
+                        s.compressor
+                            .send(clipx_compressor::CompressorRequest::UpdateSettings(
+                                Box::new(s.prefs.clone()),
+                            ));
+                        s.save(cx);
+                    },
+                );
+                let update_tip = if self.tools.ytdlp_can_update {
+                    i18n::t("pref-update-ytdlp")
+                } else {
+                    i18n::t("tool-system-managed")
+                };
+
+                // Anchor 0: General · Anchor 1: Converter · Anchor 2: Compressor
+                // Anchor 3: Terminal · Anchor 4: Diagnostics
+                let term_autoscroll_lbl = i18n::t("pref-terminal-autoscroll");
+                let term_autoscroll_row = Self::preference(
+                    "term-autoscroll",
+                    term_autoscroll_lbl.clone(),
+                    None,
+                    prefs.terminal.auto_scroll != defaults.terminal.auto_scroll,
+                    gpui_component::switch::Switch::new("switch-term-autoscroll")
+                        .checked(prefs.terminal.auto_scroll)
+                        .color(p.accent)
+                        .accessibility_label(term_autoscroll_lbl)
+                        .tab_stop(true)
+                        .on_change(cx.listener(|s, v: &bool, _, cx| {
+                            s.prefs.terminal.auto_scroll = *v;
+                            s.save(cx);
+                        })),
+                    p,
+                    cx,
+                    |s, _, _| s.prefs.terminal.auto_scroll = true,
+                );
+                let term_wrap_lbl = i18n::t("pref-terminal-wordwrap");
+                let term_wrap_row = Self::preference(
+                    "term-wordwrap",
+                    term_wrap_lbl.clone(),
+                    None,
+                    prefs.terminal.word_wrap != defaults.terminal.word_wrap,
+                    gpui_component::switch::Switch::new("switch-term-wrap")
+                        .checked(prefs.terminal.word_wrap)
+                        .color(p.accent)
+                        .accessibility_label(term_wrap_lbl)
+                        .tab_stop(true)
+                        .on_change(cx.listener(|s, v: &bool, _, cx| {
+                            s.prefs.terminal.word_wrap = *v;
+                            s.save(cx);
+                        })),
+                    p,
+                    cx,
+                    |s, _, _| s.prefs.terminal.word_wrap = false,
+                );
+                let scrollback_vals = [2000usize, 5000, 10_000, 25_000, 50_000];
+                let term_scrollback_row = Self::preference(
+                    "term-scrollback",
+                    i18n::t("pref-terminal-scrollback"),
+                    None,
+                    prefs.terminal.scrollback_limit != defaults.terminal.scrollback_limit,
+                    choices(
+                        "term-scrollback",
+                        i18n::fmt_integer(prefs.terminal.scrollback_limit as u64),
+                        scrollback_vals
+                            .iter()
+                            .map(|&v| i18n::fmt_integer(v as u64))
+                            .collect(),
+                        cx,
+                        move |s, i, _, cx| {
+                            s.prefs.terminal.scrollback_limit = scrollback_vals[i];
+                            s.save(cx);
+                        },
+                    ),
+                    p,
+                    cx,
+                    |s, _, _| s.prefs.terminal.scrollback_limit = 10_000,
+                );
+                let term_preserve_lbl = i18n::t("pref-terminal-preserve");
+                let term_preserve_row = Self::preference(
+                    "term-preserve",
+                    term_preserve_lbl.clone(),
+                    None,
+                    prefs.terminal.preserve_session_logs != defaults.terminal.preserve_session_logs,
+                    gpui_component::switch::Switch::new("switch-term-preserve")
+                        .checked(prefs.terminal.preserve_session_logs)
+                        .color(p.accent)
+                        .accessibility_label(term_preserve_lbl)
+                        .tab_stop(true)
+                        .on_change(cx.listener(|s, v: &bool, _, cx| {
+                            s.prefs.terminal.preserve_session_logs = *v;
+                            s.save(cx);
+                        })),
+                    p,
+                    cx,
+                    |s, _, _| s.prefs.terminal.preserve_session_logs = false,
+                );
+                let term_font_row = Self::preference(
+                    "term-font-size",
+                    i18n::t("pref-terminal-font-size"),
+                    None,
+                    prefs.terminal.font_size != defaults.terminal.font_size,
+                    choices(
+                        "term-font-size",
+                        format!("{} px", prefs.terminal.font_size),
+                        ["11 px", "12 px", "13 px", "14 px", "15 px"]
+                            .map(String::from)
+                            .to_vec(),
+                        cx,
+                        |s, i, _, cx| {
+                            s.prefs.terminal.font_size = [11, 12, 13, 14, 15][i];
+                            s.save(cx);
+                        },
+                    ),
+                    p,
+                    cx,
+                    |s, _, _| s.prefs.terminal.font_size = 12,
+                );
+                vec![
+                    flat_group!(i18n::t("settings-sub-tools-general"), |d: Div| d
+                        .child(Self::preference(
+                            "tools-converter-enabled",
+                            conv_lbl.clone(),
+                            Some(i18n::t("settings-tools-converter-enabled-desc")),
+                            prefs.converter.enabled != defaults.converter.enabled,
+                            gpui_component::switch::Switch::new("switch-tools-converter")
+                                .checked(prefs.converter.enabled)
+                                .color(p.accent)
+                                .accessibility_label(conv_lbl)
+                                .tab_stop(true)
+                                .on_change(cx.listener(|s, v: &bool, w, cx| {
+                                    s.prefs.converter.enabled = *v;
+                                    if !*v && s.page == Page::Converter {
+                                        s.page(Page::Downloads, w, cx);
+                                    }
+                                    s.save(cx);
+                                })),
+                            p,
+                            cx,
+                            |s, _, _| s.prefs.converter.enabled = true,
+                        ))
+                        .child(Self::preference(
+                            "tools-compressor-enabled",
+                            cmp_lbl.clone(),
+                            Some(i18n::t("settings-tools-compressor-enabled-desc")),
+                            prefs.compressor.enabled != defaults.compressor.enabled,
+                            gpui_component::switch::Switch::new("switch-tools-compressor")
+                                .checked(prefs.compressor.enabled)
+                                .color(p.accent)
+                                .accessibility_label(cmp_lbl)
+                                .tab_stop(true)
+                                .on_change(cx.listener(|s, v: &bool, w, cx| {
+                                    s.prefs.compressor.enabled = *v;
+                                    if !*v && s.page == Page::Compressor {
+                                        s.page(Page::Downloads, w, cx);
+                                    }
+                                    s.save(cx);
+                                })),
+                            p,
+                            cx,
+                            |s, _, _| s.prefs.compressor.enabled = true,
+                        ))
+                        .child(Self::preference(
+                            "tools-terminal-enabled",
+                            term_lbl.clone(),
+                            Some(i18n::t("settings-tools-terminal-enabled-desc")),
+                            prefs.terminal.show_in_sidebar != defaults.terminal.show_in_sidebar,
+                            gpui_component::switch::Switch::new("switch-tools-terminal")
+                                .checked(prefs.terminal.show_in_sidebar)
+                                .color(p.accent)
+                                .accessibility_label(term_lbl)
+                                .tab_stop(true)
+                                .on_change(cx.listener(|s, v: &bool, w, cx| {
+                                    s.prefs.terminal.show_in_sidebar = *v;
+                                    if !*v && s.page == Page::Terminal {
+                                        s.page(Page::Downloads, w, cx);
+                                    }
+                                    s.save(cx);
+                                })),
+                            p,
+                            cx,
+                            |s, _, _| s.prefs.terminal.show_in_sidebar = true,
+                        ))
+                        .child(Self::preference(
+                            "tools-accel",
+                            i18n::t("settings-tools-accel"),
+                            Some(i18n::t("settings-tools-accel-desc")),
+                            prefs.converter.accel_mode != defaults.converter.accel_mode,
+                            accel_dd,
+                            p,
+                            cx,
+                            |s, _, _| {
+                                s.prefs.converter.accel_mode = AccelMode::Auto;
+                                s.converter.defaults.accel_mode = AccelMode::Auto;
+                                s.converter.send(
+                                    clipx_converter::ConverterRequest::UpdateSettings(Box::new(
+                                        s.prefs.clone(),
+                                    )),
+                                );
+                                s.compressor.send(
+                                    clipx_compressor::CompressorRequest::UpdateSettings(Box::new(
+                                        s.prefs.clone(),
+                                    )),
+                                );
+                            },
+                        ))
+                        .child(Self::preference(
+                            "tools-max-concurrent",
+                            i18n::t("settings-tools-max-concurrent"),
+                            Some(i18n::t("settings-tools-max-concurrent-desc")),
+                            prefs.converter.max_concurrent != defaults.converter.max_concurrent,
+                            max_dd,
+                            p,
+                            cx,
+                            |s, _, _| {
+                                s.prefs.converter.max_concurrent = 1;
+                                s.converter.send(
+                                    clipx_converter::ConverterRequest::UpdateSettings(Box::new(
+                                        s.prefs.clone(),
+                                    )),
+                                );
+                                s.compressor.send(
+                                    clipx_compressor::CompressorRequest::UpdateSettings(Box::new(
+                                        s.prefs.clone(),
+                                    )),
+                                );
+                            },
+                        ))),
+                    flat_group!(i18n::t("settings-sub-tools-converter"), |d: Div| {
+                        d.child(
+                        Self::preference(
+                            "tools-output-dir",
+                            i18n::t("settings-tools-output-dir"),
+                            Some(i18n::t("settings-tools-output-dir-desc")),
+                            !prefs.converter.output_dir.as_os_str().is_empty(),
+                            row()
+                                .gap(px(6.))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .max_w(px(220.))
+                                        .px(px(8.))
+                                        .h(px(30.))
+                                        .rounded(px(6.))
+                                        .border_1()
+                                        .border_color(p.line)
+                                        .bg(p.bg)
+                                        .flex()
+                                        .items_center()
+                                        .child(caption(cur_out, p).truncate()),
+                                )
+                                .child(crate::widgets::with_tooltip(
+                                    "tip-tools-browse-out",
+                                    i18n::t("tip-choose-folder"),
+                                    Button::new("tools-browse-out")
+                                        .small()
+                                        .outline()
+                                        .size(px(30.))
+                                        .flex_shrink_0()
+                                        .rounded(px(7.))
+                                        .icon(icon("folder-open").size(px(15.)))
+                                        .on_click(cx.listener(|_, _, w, cx| {
+                                            let prompt = crate::prompt_for_paths_native(
+                                                w,
+                                                PathPromptOptions {
+                                                    files: false,
+                                                    directories: true,
+                                                    multiple: false,
+                                                    prompt: Some(
+                                                        i18n::t("settings-tools-output-dir").into(),
+                                                    ),
+                                                },
+                                                cx,
+                                            );
+                                            cx.spawn_in(w, async move |this, cx| {
+                                                if let Ok(Ok(Some(paths))) = prompt.recv().await
+                                                    && let Some(dir) = paths.into_iter().next()
+                                                {
+                                                    let _ = this.update(cx, |s, cx| {
+                                                        s.prefs.converter.output_dir = dir.clone();
+                                                        s.converter.defaults.output_dir = dir;
+                                                        s.converter.send(
+                                                            clipx_converter::ConverterRequest::UpdateSettings(
+                                                                Box::new(s.prefs.clone()),
+                                                            ),
+                                                        );
+                                                        s.save(cx);
+                                                    });
+                                                }
+                                            })
+                                            .detach();
+                                        })),
+                                )),
+                            p,
+                            cx,
+                            |s, _, _| {
+                                s.prefs.converter.output_dir = PathBuf::new();
+                                s.converter.defaults.output_dir =
+                                    clipx_platform::default_converted_dir();
+                                s.converter.send(
+                                    clipx_converter::ConverterRequest::UpdateSettings(Box::new(
+                                        s.prefs.clone(),
+                                    )),
+                                );
+                            },
+                        )
+                    )
+                    }),
+                    flat_group!(i18n::t("settings-sub-tools-compressor"), |d: Div| {
+                        d.child(
+                        Self::preference(
+                            "tools-cmp-output-dir",
+                            i18n::t("settings-tools-cmp-output-dir"),
+                            Some(i18n::t("settings-tools-cmp-output-dir-desc")),
+                            !prefs.compressor.output_dir.as_os_str().is_empty(),
+                            row()
+                                .gap(px(6.))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .max_w(px(220.))
+                                        .px(px(8.))
+                                        .h(px(30.))
+                                        .rounded(px(6.))
+                                        .border_1()
+                                        .border_color(p.line)
+                                        .bg(p.bg)
+                                        .flex()
+                                        .items_center()
+                                        .child(caption(cur_cmp_out, p).truncate()),
+                                )
+                                .child(crate::widgets::with_tooltip(
+                                    "tip-tools-browse-cmp-out",
+                                    i18n::t("tip-choose-folder"),
+                                    Button::new("tools-browse-cmp-out")
+                                        .small()
+                                        .outline()
+                                        .size(px(30.))
+                                        .flex_shrink_0()
+                                        .rounded(px(7.))
+                                        .icon(icon("folder-open").size(px(15.)))
+                                        .on_click(cx.listener(|_, _, w, cx| {
+                                            let prompt = crate::prompt_for_paths_native(
+                                                w,
+                                                PathPromptOptions {
+                                                    files: false,
+                                                    directories: true,
+                                                    multiple: false,
+                                                    prompt: Some(
+                                                        i18n::t("settings-tools-cmp-output-dir")
+                                                            .into(),
+                                                    ),
+                                                },
+                                                cx,
+                                            );
+                                            cx.spawn_in(w, async move |this, cx| {
+                                                if let Ok(Ok(Some(paths))) = prompt.recv().await
+                                                    && let Some(dir) = paths.into_iter().next()
+                                                {
+                                                    let _ = this.update(cx, |s, cx| {
+                                                        s.prefs.compressor.output_dir = dir.clone();
+                                                        s.compressor.default_output_dir = dir;
+                                                        s.compressor.send(
+                                                            clipx_compressor::CompressorRequest::UpdateSettings(
+                                                                Box::new(s.prefs.clone()),
+                                                            ),
+                                                        );
+                                                        s.save(cx);
+                                                    });
+                                                }
+                                            })
+                                            .detach();
+                                        })),
+                                )),
+                            p,
+                            cx,
+                            |s, _, _| {
+                                s.prefs.compressor.output_dir = PathBuf::new();
+                                s.compressor.default_output_dir =
+                                    clipx_platform::default_compressed_dir();
+                                s.compressor.send(
+                                    clipx_compressor::CompressorRequest::UpdateSettings(Box::new(
+                                        s.prefs.clone(),
+                                    )),
+                                );
+                            },
+                        )
+                    )
+                    }),
+                    flat_group!(i18n::t("settings-sub-terminal"), |d: Div| d
+                        .child(toggle!(
+                            verbose_logging,
+                            "verbose-logging",
+                            i18n::t("pref-verbose"),
+                            Some(i18n::t("pref-verbose-info"))
+                        ))
+                        .child(term_autoscroll_row)
+                        .child(term_wrap_row)
+                        .child(term_scrollback_row)
+                        .child(term_preserve_row)
+                        .child(term_font_row)),
+                    flat_group!(i18n::t("settings-sub-tools-diagnostics"), |d: Div| d
                         .child(preference!(
                             binaries,
                             "binaries",
@@ -1193,331 +1656,133 @@ impl Screen {
                 ]
             }
 
-            SettingsPage::Tools => {
-                let conv_lbl = i18n::t("settings-tools-converter-enabled");
-                let cur_out = if prefs.converter.output_dir.as_os_str().is_empty() {
-                    clipx_platform::default_converted_dir()
-                        .display()
-                        .to_string()
-                } else {
-                    prefs.converter.output_dir.display().to_string()
-                };
-                let cur_accel = prefs.converter.accel_mode;
-                let accel_lbl = match cur_accel {
-                    AccelMode::Auto => i18n::t("conv-accel-auto"),
-                    AccelMode::Hardware => i18n::t("conv-accel-hw"),
-                    AccelMode::Software => i18n::t("conv-accel-sw"),
-                };
-                let cur_max = prefs.converter.max_concurrent.clamp(1, 8);
-                let accel_opts = vec![
-                    i18n::t("conv-accel-auto"),
-                    i18n::t("conv-accel-hw"),
-                    i18n::t("conv-accel-sw"),
-                ];
-                let accel_dd = choices("settings-conv-accel", accel_lbl, accel_opts, cx, {
-                    move |s, i, _, cx| {
-                        let mode = match i {
-                            1 => AccelMode::Hardware,
-                            2 => AccelMode::Software,
-                            _ => AccelMode::Auto,
-                        };
-                        s.prefs.converter.accel_mode = mode;
-                        s.converter.defaults.accel_mode = mode;
-                        s.converter
-                            .send(clipx_converter::ConverterRequest::UpdateSettings(Box::new(
-                                s.prefs.clone(),
-                            )));
-                        s.save(cx);
-                    }
-                });
-                let max_opts: Vec<String> = (1..=8usize).map(|n| n.to_string()).collect();
-                let max_dd = choices(
-                    "settings-conv-max",
-                    cur_max.to_string(),
-                    max_opts,
-                    cx,
-                    move |s, i, _, cx| {
-                        s.prefs.converter.max_concurrent = (i + 1).clamp(1, 8);
-                        s.converter
-                            .send(clipx_converter::ConverterRequest::UpdateSettings(Box::new(
-                                s.prefs.clone(),
-                            )));
-                        s.save(cx);
-                    },
-                );
-
-                vec![flat_group!(i18n::t("settings-cat-tools"), |d: Div| {
-                    d
-                    .child(Self::preference(
-                        "tools-converter-enabled",
-                        conv_lbl.clone(),
-                        Some(i18n::t("settings-tools-converter-enabled-desc")),
-                        prefs.converter.enabled != defaults.converter.enabled,
-                        gpui_component::switch::Switch::new("switch-tools-converter")
-                            .checked(prefs.converter.enabled)
-                            .color(p.accent)
-                            .accessibility_label(conv_lbl)
-                            .tab_stop(true)
-                            .on_change(cx.listener(|s, v: &bool, w, cx| {
-                                s.prefs.converter.enabled = *v;
-                                if !*v && s.page == Page::Converter {
-                                    s.page(Page::Downloads, w, cx);
-                                }
-                                s.save(cx);
-                            })),
-                        p,
-                        cx,
-                        |s, _, _| s.prefs.converter.enabled = true,
-                    ))
-                    .child(Self::preference(
-                        "tools-output-dir",
-                        i18n::t("settings-tools-output-dir"),
-                        Some(i18n::t("settings-tools-output-dir-desc")),
-                        !prefs.converter.output_dir.as_os_str().is_empty(),
-                        row()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .max_w(px(220.))
-                                    .px(px(8.))
-                                    .h(px(28.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(p.line)
-                                    .bg(p.bg)
-                                    .flex()
-                                    .items_center()
-                                    .child(caption(cur_out, p).truncate()),
-                            )
-                            .child(
-                                Button::new("tools-browse-out")
-                                    .outline()
-                                    .small()
-                                    .label(i18n::t("conv-browse"))
-                                    .on_click(cx.listener(|_, _, w, cx| {
-                                        let prompt = crate::prompt_for_paths_native(
-                                            w,
-                                            PathPromptOptions {
-                                                files: false,
-                                                directories: true,
-                                                multiple: false,
-                                                prompt: Some(i18n::t("settings-tools-output-dir").into()),
-                                            },
-                                            cx,
-                                        );
-                                        cx.spawn_in(w, async move |this, cx| {
-                                            if let Ok(Ok(Some(paths))) = prompt.recv().await
-                                                && let Some(dir) = paths.into_iter().next()
-                                            {
-                                                let _ = this.update(cx, |s, cx| {
-                                                    s.prefs.converter.output_dir = dir.clone();
-                                                    s.converter.defaults.output_dir = dir;
-                                                    s.converter.send(
-                                                        clipx_converter::ConverterRequest::UpdateSettings(
-                                                            Box::new(s.prefs.clone()),
-                                                        ),
-                                                    );
-                                                    s.save(cx);
-                                                });
-                                            }
-                                        })
-                                        .detach();
-                                    })),
-                            ),
-                        p,
-                        cx,
-                        |s, _, _| {
-                            s.prefs.converter.output_dir = PathBuf::new();
-                            s.converter.defaults.output_dir = clipx_platform::default_converted_dir();
-                            s.converter.send(
-                                clipx_converter::ConverterRequest::UpdateSettings(Box::new(
-                                    s.prefs.clone(),
-                                )),
-                            );
-                        },
-                    ))
-                    .child(Self::preference(
-                        "tools-accel",
-                        i18n::t("settings-tools-accel"),
-                        Some(i18n::t("settings-tools-accel-desc")),
-                        prefs.converter.accel_mode != defaults.converter.accel_mode,
-                        accel_dd,
-                        p,
-                        cx,
-                        |s, _, _| {
-                            s.prefs.converter.accel_mode = AccelMode::Auto;
-                            s.converter.defaults.accel_mode = AccelMode::Auto;
-                        },
-                    ))
-                    .child(Self::preference(
-                        "tools-max-concurrent",
-                        i18n::t("settings-tools-max-concurrent"),
-                        Some(i18n::t("settings-tools-max-concurrent-desc")),
-                        prefs.converter.max_concurrent != defaults.converter.max_concurrent,
-                        max_dd,
-                        p,
-                        cx,
-                        |s, _, _| s.prefs.converter.max_concurrent = 1,
-                    ))
-                })]
-            }
-
-            SettingsPage::Terminal => {
-                let term_autoscroll_lbl = i18n::t("pref-terminal-autoscroll");
-                let term_autoscroll_row = Self::preference(
-                    "term-autoscroll",
-                    term_autoscroll_lbl.clone(),
-                    None,
-                    prefs.terminal.auto_scroll != defaults.terminal.auto_scroll,
-                    gpui_component::switch::Switch::new("switch-term-autoscroll")
-                        .checked(prefs.terminal.auto_scroll)
-                        .color(p.accent)
-                        .accessibility_label(term_autoscroll_lbl)
-                        .tab_stop(true)
-                        .on_change(cx.listener(|s, v: &bool, _, cx| {
-                            s.prefs.terminal.auto_scroll = *v;
-                            s.save(cx);
-                        })),
-                    p,
-                    cx,
-                    |s, _, _| s.prefs.terminal.auto_scroll = true,
-                );
-                let term_wrap_lbl = i18n::t("pref-terminal-wordwrap");
-                let term_wrap_row = Self::preference(
-                    "term-wordwrap",
-                    term_wrap_lbl.clone(),
-                    None,
-                    prefs.terminal.word_wrap != defaults.terminal.word_wrap,
-                    gpui_component::switch::Switch::new("switch-term-wrap")
-                        .checked(prefs.terminal.word_wrap)
-                        .color(p.accent)
-                        .accessibility_label(term_wrap_lbl)
-                        .tab_stop(true)
-                        .on_change(cx.listener(|s, v: &bool, _, cx| {
-                            s.prefs.terminal.word_wrap = *v;
-                            s.save(cx);
-                        })),
-                    p,
-                    cx,
-                    |s, _, _| s.prefs.terminal.word_wrap = false,
-                );
-                let scrollback_vals = [2000usize, 5000, 10_000, 25_000, 50_000];
-                let term_scrollback_row = Self::preference(
-                    "term-scrollback",
-                    i18n::t("pref-terminal-scrollback"),
-                    None,
-                    prefs.terminal.scrollback_limit != defaults.terminal.scrollback_limit,
-                    choices(
-                        "term-scrollback",
-                        i18n::fmt_integer(prefs.terminal.scrollback_limit as u64),
-                        scrollback_vals
-                            .iter()
-                            .map(|&v| i18n::fmt_integer(v as u64))
-                            .collect(),
-                        cx,
-                        move |s, i, _, cx| {
-                            s.prefs.terminal.scrollback_limit = scrollback_vals[i];
-                            s.save(cx);
-                        },
-                    ),
-                    p,
-                    cx,
-                    |s, _, _| s.prefs.terminal.scrollback_limit = 10_000,
-                );
-                let term_preserve_lbl = i18n::t("pref-terminal-preserve");
-                let term_preserve_row = Self::preference(
-                    "term-preserve",
-                    term_preserve_lbl.clone(),
-                    None,
-                    prefs.terminal.preserve_session_logs != defaults.terminal.preserve_session_logs,
-                    gpui_component::switch::Switch::new("switch-term-preserve")
-                        .checked(prefs.terminal.preserve_session_logs)
-                        .color(p.accent)
-                        .accessibility_label(term_preserve_lbl)
-                        .tab_stop(true)
-                        .on_change(cx.listener(|s, v: &bool, _, cx| {
-                            s.prefs.terminal.preserve_session_logs = *v;
-                            s.save(cx);
-                        })),
-                    p,
-                    cx,
-                    |s, _, _| s.prefs.terminal.preserve_session_logs = false,
-                );
-                let term_font_row = Self::preference(
-                    "term-font-size",
-                    i18n::t("pref-terminal-font-size"),
-                    None,
-                    prefs.terminal.font_size != defaults.terminal.font_size,
-                    choices(
-                        "term-font-size",
-                        format!("{} px", prefs.terminal.font_size),
-                        ["11 px", "12 px", "13 px", "14 px", "15 px"]
-                            .map(String::from)
-                            .to_vec(),
-                        cx,
-                        |s, i, _, cx| {
-                            s.prefs.terminal.font_size = [11, 12, 13, 14, 15][i];
-                            s.save(cx);
-                        },
-                    ),
-                    p,
-                    cx,
-                    |s, _, _| s.prefs.terminal.font_size = 12,
-                );
-                vec![flat_group!(i18n::t("settings-sub-terminal"), |d: Div| d
-                    .child(toggle!(
-                        verbose_logging,
-                        "verbose-logging",
-                        i18n::t("pref-verbose"),
-                        Some(i18n::t("pref-verbose-info"))
-                    ))
-                    .child(term_autoscroll_row)
-                    .child(term_wrap_row)
-                    .child(term_scrollback_row)
-                    .child(term_preserve_row)
-                    .child(term_font_row))]
-            }
-
             SettingsPage::About => {
-                let upd_state = cx
+                let (upd_state, meta_opt, install_mode, installed_ver) = cx
                     .try_global::<AppController>()
-                    .map(|c| c.update_state.clone())
-                    .unwrap_or(clipx_updater::UpdateState::Idle);
-                let is_checking_updates =
-                    matches!(upd_state, clipx_updater::UpdateState::Checking { .. });
-                let is_downloading_update = matches!(
-                    upd_state,
-                    clipx_updater::UpdateState::Downloading { .. }
-                        | clipx_updater::UpdateState::Verifying { .. }
-                        | clipx_updater::UpdateState::Installing { .. }
-                );
-                let auto_check_lbl = i18n::t("pref-auto-check-updates");
-                let auto_check_row = Self::preference(
+                    .map(|c| {
+                        let meta = match &c.update_state {
+                            clipx_updater::UpdateState::UpdateAvailable(m)
+                            | clipx_updater::UpdateState::Downloading { meta: m, .. }
+                            | clipx_updater::UpdateState::Verifying { meta: m }
+                            | clipx_updater::UpdateState::ReadyToInstall { meta: m, .. }
+                            | clipx_updater::UpdateState::Installing { meta: m } => Some(m.clone()),
+                            _ => c.last_update_meta.clone(),
+                        };
+                        (
+                            c.update_state.clone(),
+                            meta,
+                            c.updater.install_mode.clone(),
+                            c.updater.installed_version.to_tag(),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        (
+                            clipx_updater::UpdateState::Idle,
+                            None,
+                            clipx_updater::InstallMode::Development,
+                            app_version_short(),
+                        )
+                    });
+                let can_auto_install = install_mode.can_auto_install();
+                let reduce = self.prefs.reduce || cx.reduce_motion();
+                let active_ops = self.active_operations_count();
+                let mono = mono_font(cx);
+
+                macro_rules! update_toggle {
+                    ($field:ident, $id:literal, $label_key:literal, $info_key:literal) => {{
+                        let lbl = i18n::t($label_key);
+                        Self::preference(
+                            $id,
+                            lbl.clone(),
+                            Some(i18n::t($info_key)),
+                            prefs.updates.$field != defaults.updates.$field,
+                            Switch::new(concat!("switch-", $id))
+                                .checked(prefs.updates.$field)
+                                .color(p.accent)
+                                .accessibility_label(lbl)
+                                .tab_stop(true)
+                                .on_change(cx.listener(|s, value: &bool, _, cx| {
+                                    s.prefs.updates.$field = *value;
+                                    if cx.has_global::<AppController>() {
+                                        let u = &s.prefs.updates;
+                                        cx.global::<AppController>().updater.set_prefs(
+                                            u.auto_check,
+                                            u.auto_download,
+                                            u.auto_install,
+                                        );
+                                    }
+                                    s.save(cx);
+                                })),
+                            p,
+                            cx,
+                            |s, _, cx| {
+                                s.prefs.updates.$field = true;
+                                if cx.has_global::<AppController>() {
+                                    let u = &s.prefs.updates;
+                                    cx.global::<AppController>().updater.set_prefs(
+                                        u.auto_check,
+                                        u.auto_download,
+                                        u.auto_install,
+                                    );
+                                }
+                            },
+                        )
+                    }};
+                }
+
+                let auto_check_row = update_toggle!(
+                    auto_check,
                     "auto-check-updates",
-                    auto_check_lbl.clone(),
-                    Some(i18n::t("pref-auto-check-updates-info")),
-                    prefs.updates.auto_check != defaults.updates.auto_check,
-                    Switch::new("switch-auto-check-updates")
-                        .checked(prefs.updates.auto_check)
-                        .color(p.accent)
-                        .accessibility_label(auto_check_lbl)
-                        .tab_stop(true)
-                        .on_change(cx.listener(|s, value: &bool, _, cx| {
-                            s.prefs.updates.auto_check = *value;
-                            if cx.has_global::<AppController>() {
-                                cx.global::<AppController>().updater.set_auto_check(*value);
-                            }
-                            s.save(cx);
-                        })),
+                    "pref-auto-check-updates",
+                    "pref-auto-check-updates-info"
+                );
+                let auto_download_row = update_toggle!(
+                    auto_download,
+                    "auto-download-updates",
+                    "pref-auto-download-updates",
+                    "pref-auto-download-updates-info"
+                );
+                let auto_install_row = update_toggle!(
+                    auto_install,
+                    "auto-install-updates",
+                    "pref-auto-install-updates",
+                    "pref-auto-install-updates-info"
+                );
+
+                let current_version_row = Self::preference(
+                    "current-version",
+                    i18n::t("pref-current-version"),
+                    None,
+                    false,
+                    div()
+                        .font_family(mono.clone())
+                        .text_size(px(SECONDARY))
+                        .text_color(p.text)
+                        .child(installed_ver),
                     p,
                     cx,
-                    |s, _, cx| {
-                        s.prefs.updates.auto_check = true;
-                        if cx.has_global::<AppController>() {
-                            cx.global::<AppController>().updater.set_auto_check(true);
-                        }
-                    },
+                    |_, _, _| {},
                 );
+
+                let channel_row = Self::preference(
+                    "release-channel",
+                    i18n::t("pref-release-channel"),
+                    None,
+                    false,
+                    div()
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded_full()
+                        .bg(p.accent.opacity(0.12))
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.accent)
+                        .child(i18n::t("pref-release-channel-stable")),
+                    p,
+                    cx,
+                    |_, _, _| {},
+                );
+
                 let check_status_desc = match &upd_state {
                     clipx_updater::UpdateState::Checking { .. } => {
                         i18n::t("pref-check-updates-checking")
@@ -1525,13 +1790,65 @@ impl Screen {
                     clipx_updater::UpdateState::UpToDate { .. } => {
                         i18n::t("pref-check-updates-up-to-date")
                     }
-                    clipx_updater::UpdateState::UpdateAvailable(meta) => i18n::t_args(
-                        "update-notif-available-body",
+                    clipx_updater::UpdateState::UpdateAvailable(meta) => {
+                        let size_lbl = meta
+                            .asset
+                            .size
+                            .map(crate::library::format_bytes)
+                            .unwrap_or_else(|| i18n::t("update-dialog-size-unknown"));
+                        i18n::t_args(
+                            "update-inline-available",
+                            &[
+                                ("version", meta.tag_name.clone().into()),
+                                ("size", size_lbl.into()),
+                            ],
+                        )
+                    }
+                    clipx_updater::UpdateState::Downloading {
+                        meta,
+                        downloaded,
+                        total,
+                        speed_bps,
+                    } => {
+                        let prog = match total {
+                            Some(t) => format!(
+                                "{} / {}",
+                                crate::library::format_bytes(*downloaded),
+                                crate::library::format_bytes(*t)
+                            ),
+                            None => crate::library::format_bytes(*downloaded),
+                        };
+                        let speed = format!("{}/s", crate::library::format_bytes(*speed_bps));
+                        i18n::t_args(
+                            "update-inline-downloading",
+                            &[
+                                ("version", meta.tag_name.clone().into()),
+                                ("progress", prog.into()),
+                                ("speed", speed.into()),
+                            ],
+                        )
+                    }
+                    clipx_updater::UpdateState::Verifying { meta } => i18n::t_args(
+                        "update-inline-verifying",
                         &[("version", meta.tag_name.clone().into())],
                     ),
-                    clipx_updater::UpdateState::ReadyToInstall { .. } => {
-                        i18n::t("update-dialog-ready")
+                    clipx_updater::UpdateState::ReadyToInstall { meta, .. } => {
+                        if prefs.updates.auto_install {
+                            i18n::t_args(
+                                "update-inline-ready",
+                                &[("version", meta.tag_name.clone().into())],
+                            )
+                        } else {
+                            i18n::t_args(
+                                "update-inline-ready-manual",
+                                &[("version", meta.tag_name.clone().into())],
+                            )
+                        }
                     }
+                    clipx_updater::UpdateState::Installing { .. } => {
+                        i18n::t("statusbar-update-installing")
+                    }
+                    clipx_updater::UpdateState::Cancelled => i18n::t("update-dialog-cancelled"),
                     clipx_updater::UpdateState::Failed {
                         message,
                         manual: true,
@@ -1542,41 +1859,172 @@ impl Screen {
                             message.clone()
                         }
                     }
+                    _ if !prefs.updates.auto_check => i18n::t("update-inline-bg-check-off"),
                     _ => i18n::t("pref-check-updates-info"),
                 };
+
+                let action_btn: AnyElement = match upd_state.clone() {
+                    clipx_updater::UpdateState::Checking { .. } => Button::new("btn-check-updates")
+                        .small()
+                        .outline()
+                        .disabled(true)
+                        .label(i18n::t("pref-check-updates-checking"))
+                        .into_any_element(),
+                    clipx_updater::UpdateState::Downloading { .. } => {
+                        Button::new("btn-cancel-update")
+                            .small()
+                            .outline()
+                            .label(i18n::t("update-dialog-cancel"))
+                            .on_click(|_, _, cx| {
+                                if cx.has_global::<AppController>() {
+                                    cx.global::<AppController>().updater.cancel_download();
+                                }
+                            })
+                            .into_any_element()
+                    }
+                    clipx_updater::UpdateState::Verifying { .. } => Button::new("btn-busy-update")
+                        .small()
+                        .outline()
+                        .disabled(true)
+                        .label(i18n::t("statusbar-update-verifying"))
+                        .into_any_element(),
+                    clipx_updater::UpdateState::Installing { .. } => {
+                        Button::new("btn-installing-update")
+                            .small()
+                            .outline()
+                            .disabled(true)
+                            .label(i18n::t("statusbar-update-installing"))
+                            .into_any_element()
+                    }
+                    clipx_updater::UpdateState::ReadyToInstall { .. } => {
+                        Button::new("btn-restart-update")
+                            .small()
+                            .primary()
+                            .label(i18n::t("pref-check-updates-restart-btn"))
+                            .on_click(|_, _, cx| crate::updater_ui::request_restart_to_update(cx))
+                            .into_any_element()
+                    }
+                    clipx_updater::UpdateState::UpdateAvailable(meta) => {
+                        if can_auto_install {
+                            Button::new("btn-download-update")
+                                .small()
+                                .primary()
+                                .label(i18n::t("pref-check-updates-download-btn"))
+                                .on_click(move |_, _, cx| {
+                                    if cx.has_global::<AppController>() {
+                                        cx.global::<AppController>()
+                                            .updater
+                                            .start_download(meta.clone());
+                                    }
+                                })
+                                .into_any_element()
+                        } else {
+                            let url = crate::updater_ui::safe_release_url(Some(&meta));
+                            Button::new("btn-open-update-release")
+                                .small()
+                                .outline()
+                                .label(i18n::t("update-dialog-open-release"))
+                                .on_click(move |_, _, _| {
+                                    crate::updater_ui::open_external_url(url.clone())
+                                })
+                                .into_any_element()
+                        }
+                    }
+                    clipx_updater::UpdateState::Failed { .. } => {
+                        let retry_meta = meta_opt.clone().filter(|_| can_auto_install);
+                        Button::new("btn-retry-update")
+                            .small()
+                            .outline()
+                            .label(i18n::t("update-dialog-retry"))
+                            .on_click(move |_, _, cx| {
+                                if !cx.has_global::<AppController>() {
+                                    return;
+                                }
+                                let u = &cx.global::<AppController>().updater;
+                                if let Some(m) = retry_meta.clone() {
+                                    u.start_download(m);
+                                } else {
+                                    u.check_now(true);
+                                }
+                            })
+                            .into_any_element()
+                    }
+                    _ => Button::new("btn-check-updates")
+                        .small()
+                        .outline()
+                        .label(i18n::t("pref-check-updates-btn"))
+                        .on_click(|_, _, cx| {
+                            if cx.has_global::<AppController>() {
+                                cx.global::<AppController>().updater.check_now(true);
+                            }
+                        })
+                        .into_any_element(),
+                };
+
                 let check_updates_row = Self::preference(
                     "check-updates",
                     i18n::t("pref-check-app-updates"),
                     Some(check_status_desc),
                     false,
-                    Button::new("btn-check-updates")
-                        .small()
-                        .outline()
-                        .disabled(is_checking_updates || is_downloading_update)
-                        .label(if is_checking_updates {
-                            i18n::t("pref-check-updates-checking")
-                        } else {
-                            i18n::t("pref-check-updates-btn")
-                        })
-                        .on_click(|_, _, cx| {
-                            if !cx.has_global::<AppController>() {
-                                return;
-                            }
-                            let c = cx.global::<AppController>();
-                            if matches!(
-                                c.update_state,
-                                clipx_updater::UpdateState::UpdateAvailable(_)
-                                    | clipx_updater::UpdateState::ReadyToInstall { .. }
-                            ) {
-                                crate::updater_ui::open_update_dialog(cx);
-                            } else {
-                                c.updater.check_now(true);
-                            }
-                        }),
+                    action_btn,
                     p,
                     cx,
                     |_, _, _| {},
                 );
+
+                let inline_progress: Option<Div> = match &upd_state {
+                    clipx_updater::UpdateState::Downloading {
+                        downloaded, total, ..
+                    } => {
+                        let frac = total
+                            .filter(|&t| t > 0)
+                            .map(|t| (*downloaded as f64 / t as f64).clamp(0.0, 1.0) as f32);
+                        Some(div().px_4().pb_3().child(crate::design::clipx_progress_bar(
+                            "settings-update-dl-bar",
+                            frac,
+                            p,
+                            reduce,
+                        )))
+                    }
+                    clipx_updater::UpdateState::Verifying { .. }
+                    | clipx_updater::UpdateState::Installing { .. } => {
+                        Some(div().px_4().pb_3().child(crate::design::clipx_progress_bar(
+                            "settings-update-verify-bar",
+                            None,
+                            p,
+                            reduce,
+                        )))
+                    }
+                    clipx_updater::UpdateState::ReadyToInstall { .. } if active_ops > 0 => Some(
+                        div().px_4().pb_3().child(
+                            caption(
+                                i18n::t_args(
+                                    "statusbar-update-blocked",
+                                    &[("count", active_ops.into())],
+                                ),
+                                p,
+                            )
+                            .text_color(p.warn)
+                            .whitespace_normal(),
+                        ),
+                    ),
+                    clipx_updater::UpdateState::UpdateAvailable(_) if !can_auto_install => {
+                        let note = match install_mode {
+                            clipx_updater::InstallMode::LinuxAppImage {
+                                writable: false, ..
+                            } => i18n::t("update-dialog-not-writable"),
+                            _ => i18n::t("update-dialog-dev-build"),
+                        };
+                        Some(
+                            div()
+                                .px_4()
+                                .pb_3()
+                                .child(caption(note, p).text_color(p.warn).whitespace_normal()),
+                        )
+                    }
+                    _ => None,
+                };
+
                 let last_checked_row = Self::preference(
                     "last-checked",
                     i18n::t("pref-last-checked"),
@@ -1596,10 +2044,14 @@ impl Screen {
                     flat_group!(i18n::t("settings-section-updates"), |d: Div| {
                         let d = d
                             .child(auto_check_row)
+                            .child(auto_download_row)
+                            .child(auto_install_row)
+                            .child(current_version_row)
+                            .child(channel_row)
                             .child(check_updates_row)
+                            .when_some(inline_progress, |d, prog| d.child(prog))
                             .child(last_checked_row);
-                        // TEMPORARY: Remove before v26.4 release.
-                        // Debug-only button to visually inspect the real Update Dialog without network access.
+                        // TEMPORARY: Debug-only button to visually inspect the update dialog preview without network access.
                         #[cfg(debug_assertions)]
                         let d = d.child(Self::preference(
                             "preview-update-dialog",

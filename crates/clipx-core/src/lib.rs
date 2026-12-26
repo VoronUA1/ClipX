@@ -12,7 +12,7 @@ pub const APP_VERSION_SEMVER: &str = env!("CARGO_PKG_VERSION");
 
 /// Formats a Cargo SemVer string into the public ClipX CalVer version:
 /// - `"26.4.0"` -> `"26.4"`
-/// - `"26.4.1"` -> `"26.4.1"`
+/// - `"26.4.2"` -> `"26.4.2"`
 /// - `"26.4.10"` -> `"26.4.10"`
 /// - `"27.0.0"` -> `"27.0"`
 pub fn format_public_version(semver: &str) -> String {
@@ -37,28 +37,28 @@ pub fn format_public_version(semver: &str) -> String {
     }
 }
 
-/// Public release version without leading `'v'`, e.g. `"26.4.1"`.
+/// Public release version without leading `'v'`, e.g. `"26.4.2"`.
 pub fn app_version_public() -> String {
     format_public_version(APP_VERSION_SEMVER)
 }
 
 /// Formats a Cargo SemVer string into the prefixed display version / release tag
-/// (e.g. `"26.4.0"` -> `"v26.4"`, `"26.4.1"` -> `"v26.4.1"`).
+/// (e.g. `"26.4.0"` -> `"v26.4"`, `"26.4.2"` -> `"v26.4.2"`).
 pub fn format_short_version(semver: &str) -> String {
     format!("v{}", format_public_version(semver))
 }
 
-/// Short application version derived from `CARGO_PKG_VERSION`, e.g. `"v26.4.1"`.
+/// Short application version derived from `CARGO_PKG_VERSION`, e.g. `"v26.4.2"`.
 pub fn app_version_short() -> String {
     format_short_version(APP_VERSION_SEMVER)
 }
 
-/// Display version string, e.g. `"v26.4.1"`.
+/// Display version string, e.g. `"v26.4.2"`.
 pub fn app_version_display() -> String {
     app_version_short()
 }
 
-/// Full CLI `--version` string (e.g. `"ClipX v26.4.1"`, or `"ClipX v26.4 (26.4.0)"`).
+/// Full CLI `--version` string (e.g. `"ClipX v26.4.2"`, or `"ClipX v26.4 (26.4.0)"`).
 pub fn app_version_cli() -> String {
     let public = app_version_public();
     if public == APP_VERSION_SEMVER {
@@ -125,6 +125,10 @@ pub enum StatusDock {
     Right,
 }
 
+fn default_update_dock() -> StatusDock {
+    StatusDock::Right
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StatusBarLayout {
@@ -134,6 +138,8 @@ pub struct StatusBarLayout {
     pub status: StatusDock,
     pub speed: StatusDock,
     pub settings: StatusDock,
+    #[serde(default = "default_update_dock")]
+    pub update: StatusDock,
     #[serde(default = "default_true")]
     pub show_sidebar: bool,
     #[serde(default = "default_true")]
@@ -142,6 +148,8 @@ pub struct StatusBarLayout {
     pub show_speed: bool,
     #[serde(default = "default_true")]
     pub show_settings: bool,
+    #[serde(default = "default_true")]
+    pub show_update: bool,
 }
 impl Default for StatusBarLayout {
     fn default() -> Self {
@@ -151,10 +159,12 @@ impl Default for StatusBarLayout {
             status: StatusDock::Left,
             speed: StatusDock::Right,
             settings: StatusDock::Right,
+            update: StatusDock::Right,
             show_sidebar: true,
             show_status: true,
             show_speed: true,
             show_settings: true,
+            show_update: true,
         }
     }
 }
@@ -202,8 +212,27 @@ impl Default for ConverterPrefs {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct CompressorPrefs {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    pub output_dir: PathBuf,
+}
+
+impl Default for CompressorPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            output_dir: PathBuf::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TerminalPrefs {
     pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub show_in_sidebar: bool,
     #[serde(default = "default_true")]
     pub auto_scroll: bool,
     pub word_wrap: bool,
@@ -217,6 +246,7 @@ impl Default for TerminalPrefs {
     fn default() -> Self {
         Self {
             enabled: false,
+            show_in_sidebar: true,
             auto_scroll: true,
             word_wrap: false,
             scrollback_limit: default_scrollback(),
@@ -357,6 +387,10 @@ impl Default for NotificationPrefs {
 pub struct UpdatePrefs {
     #[serde(default = "default_true")]
     pub auto_check: bool,
+    #[serde(default = "default_true")]
+    pub auto_download: bool,
+    #[serde(default = "default_true")]
+    pub auto_install: bool,
     #[serde(default)]
     pub last_checked: Option<i64>,
     #[serde(default)]
@@ -369,6 +403,8 @@ impl Default for UpdatePrefs {
     fn default() -> Self {
         Self {
             auto_check: true,
+            auto_download: true,
+            auto_install: true,
             last_checked: None,
             last_notified_version: None,
             etag: None,
@@ -389,6 +425,8 @@ pub struct Settings {
     pub audio: String,
     pub quality: u32,
     pub clipboard: bool,
+    #[serde(default = "default_true")]
+    pub auto_paste_links: bool,
     pub notifications: bool,
     #[serde(default)]
     pub notification_prefs: NotificationPrefs,
@@ -416,6 +454,8 @@ pub struct Settings {
     pub status_bar: StatusBarLayout,
     pub terminal: TerminalPrefs,
     pub converter: ConverterPrefs,
+    #[serde(default)]
+    pub compressor: CompressorPrefs,
     pub sections: SettingsSections,
 
     // Advanced · Network
@@ -483,6 +523,7 @@ impl Default for Settings {
             audio: "mp3".into(),
             quality: 1080,
             clipboard: false,
+            auto_paste_links: true,
             notifications: true,
             notification_prefs: NotificationPrefs::default(),
             updates: UpdatePrefs::default(),
@@ -502,6 +543,7 @@ impl Default for Settings {
             status_bar: StatusBarLayout::default(),
             terminal: TerminalPrefs::default(),
             converter: ConverterPrefs::default(),
+            compressor: CompressorPrefs::default(),
             sections: SettingsSections::default(),
             limit_speed: false,
             speed_limit: 0,
@@ -1155,6 +1197,8 @@ pub struct Job {
     #[serde(default)]
     pub history_hidden: bool,
     #[serde(default)]
+    pub favorite: bool,
+    #[serde(default)]
     pub retry_count: u32,
     #[serde(default)]
     pub retry_in_secs: Option<u32>,
@@ -1497,17 +1541,35 @@ mod tests {
     #[test]
     fn centralized_version_helpers_match_v26_4_1() {
         assert_eq!(APP_NAME, "ClipX");
-        assert_eq!(APP_VERSION_SEMVER, "26.4.1");
-        assert_eq!(app_version_public(), "26.4.1");
-        assert_eq!(app_version_short(), "v26.4.1");
-        assert_eq!(app_version_display(), "v26.4.1");
-        assert_eq!(app_version_cli(), "ClipX v26.4.1");
+        assert_eq!(APP_VERSION_SEMVER, "26.4.2");
+        assert_eq!(app_version_public(), "26.4.2");
+        assert_eq!(app_version_short(), "v26.4.2");
+        assert_eq!(app_version_display(), "v26.4.2");
+        assert_eq!(app_version_cli(), "ClipX v26.4.2");
         assert_eq!(format_public_version("26.4.0"), "26.4");
         assert_eq!(format_public_version("26.4.1"), "26.4.1");
+        assert_eq!(format_public_version("26.4.2"), "26.4.2");
         assert_eq!(format_public_version("26.4.10"), "26.4.10");
         assert_eq!(format_short_version("26.4.0"), "v26.4");
         assert_eq!(format_short_version("26.4.1"), "v26.4.1");
+        assert_eq!(format_short_version("26.4.2"), "v26.4.2");
         assert_eq!(format_short_version("27.1.0"), "v27.1");
+    }
+
+    #[test]
+    fn auto_paste_links_defaults_enabled_for_legacy_configs() {
+        let parsed: Settings = serde_json::from_str("{}").unwrap();
+        assert!(parsed.auto_paste_links);
+    }
+
+    #[test]
+    fn legacy_settings_default_tools_visible_and_preserve_terminal_enabled() {
+        let parsed: Settings = serde_json::from_str(r#"{"terminal":{"enabled":false}}"#).unwrap();
+        assert!(parsed.converter.enabled);
+        assert!(parsed.compressor.enabled);
+        assert!(parsed.compressor.output_dir.as_os_str().is_empty());
+        assert!(parsed.terminal.show_in_sidebar);
+        assert!(!parsed.terminal.enabled);
     }
 
     #[test]
@@ -1764,6 +1826,36 @@ mod tests {
             normalize_font_family("", DEFAULT_SECONDARY_FONT),
             DEFAULT_SECONDARY_FONT
         );
+    }
+
+    #[test]
+    fn update_prefs_and_status_bar_update_slot_default_independently() {
+        let defaults = UpdatePrefs::default();
+        assert!(defaults.auto_check);
+        assert!(defaults.auto_download);
+        assert!(defaults.auto_install);
+
+        // Legacy persisted settings with only `auto_check` keep new toggles enabled by default.
+        let legacy: UpdatePrefs = serde_json::from_str(r#"{"auto_check":false}"#).unwrap();
+        assert!(!legacy.auto_check);
+        assert!(legacy.auto_download);
+        assert!(legacy.auto_install);
+
+        let partial: UpdatePrefs = serde_json::from_str(
+            r#"{"auto_check":true,"auto_download":false,"auto_install":true}"#,
+        )
+        .unwrap();
+        assert!(partial.auto_check);
+        assert!(!partial.auto_download);
+        assert!(partial.auto_install);
+
+        let sb_default = StatusBarLayout::default();
+        assert_eq!(sb_default.update, StatusDock::Right);
+        assert!(sb_default.show_update);
+
+        let sb_legacy: StatusBarLayout = serde_json::from_str(r#"{"show_bar":true}"#).unwrap();
+        assert_eq!(sb_legacy.update, StatusDock::Right);
+        assert!(sb_legacy.show_update);
     }
 }
 

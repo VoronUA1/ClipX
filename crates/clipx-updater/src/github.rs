@@ -51,6 +51,13 @@ impl PlatformTarget {
             Self::WindowsX86_64 => "Windows x64 Installer",
         }
     }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::LinuxX86_64 => "linux-x86_64",
+            Self::WindowsX86_64 => "windows-x86_64",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

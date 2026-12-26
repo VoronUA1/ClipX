@@ -5,7 +5,7 @@
 nav-section-library = Library
 nav-section-tools = Tools
 nav-downloads = Downloads
-nav-completed = Completed
+nav-favorites = Favorites
 nav-history = History
 nav-video = Video
 nav-audio = Audio
@@ -109,7 +109,7 @@ filter-failed = Failed
 
 ## Contextual search placeholders
 search-downloads = Search downloads
-search-completed = Search completed downloads
+search-favorites = Search favorites
 search-history = Search history
 search-terminal = Search terminal
 search-converter = Search conversions
@@ -149,8 +149,8 @@ no-downloads-found = No downloads found
 ## Empty states
 empty-downloads-title = No downloads
 empty-downloads-desc = Your downloads will appear here.
-empty-completed-title = No completed downloads
-empty-completed-desc = Completed downloads will appear here.
+empty-favorites-title = No favorites yet
+empty-favorites-desc = Star a completed download to keep it here.
 empty-history-title = No download history
 empty-history-desc = Your download history will appear here.
 empty-playlists-title = No playlist downloads
@@ -204,6 +204,10 @@ settings-sub-network = Network
 settings-sub-behavior = Download behavior
 settings-sub-postprocessing = Post-processing
 settings-sub-tools = Tools and diagnostics
+settings-sub-tools-general = General
+settings-sub-tools-converter = Converter
+settings-sub-tools-compressor = Compressor
+settings-sub-tools-diagnostics = Diagnostics
 settings-sub-terminal = Terminal
 
 ## Settings — General
@@ -253,6 +257,7 @@ pref-meta-date = Show completion date
 pref-sb-sidebar = Sidebar toggle
 pref-sb-status = Application status
 pref-sb-speed = Download speed
+pref-sb-update = Update indicator
 pref-sb-settings = Settings shortcut
 pref-sb-reset = Reset status bar layout
 pref-sb-reset-desc = Restore the default status bar arrangement.
@@ -473,6 +478,8 @@ settings-cat-about = About
 
 pref-auto-retry = Auto-Retry failed downloads
 pref-auto-retry-info = Automatically retries temporary network failures with progressive backoff (permanent errors are not retried).
+pref-auto-paste-links = Automatically paste links
+pref-auto-paste-links-info = Automatically inserts media links from the clipboard when opening New Download.
 pref-max-auto-retries = Maximum auto-retries
 pref-max-auto-retries-info = Maximum number of automatic retry attempts per failed download.
 pref-organize-by-type = Organize downloads by type
@@ -555,12 +562,14 @@ playlist-partial-count = { $done }/{ $selected } ({ $total } total)
 filter-group-type = Media type
 filter-group-format = File format
 filter-group-state = State
+filter-group-status = Status
 filter-group-platform = Platform
 filter-group-resolution = Resolution
 filter-group-sort = Sort by
 filter-all-types = All types
 filter-all-formats = All formats
 filter-all-states = All states
+filter-all-downloads = All downloads
 filter-all-platforms = All platforms
 filter-all-resolutions = All resolutions
 filter-sort-added = Date added
@@ -719,12 +728,18 @@ conv-file-picker-title = Select media files to convert
 ## Settings — Tools section
 settings-tools-converter-enabled = Show Converter
 settings-tools-converter-enabled-desc = Display the Media Converter tab under Tools in the sidebar
+settings-tools-compressor-enabled = Show Compressor
+settings-tools-compressor-enabled-desc = Display the Media Compressor tab under Tools in the sidebar
+settings-tools-terminal-enabled = Show Terminal
+settings-tools-terminal-enabled-desc = Display the Terminal tab under Tools in the sidebar
 settings-tools-output-dir = Default converted folder
 settings-tools-output-dir-desc = Destination folder used for converted media (default: Documents/ClipX/Converted)
+settings-tools-cmp-output-dir = Default compressed folder
+settings-tools-cmp-output-dir-desc = Destination folder used for compressed media (default: Documents/ClipX/Compressed)
 settings-tools-accel = Default acceleration mode
-settings-tools-accel-desc = Choose automatic hardware detection, force hardware, or always use software encoding
-settings-tools-max-concurrent = Maximum concurrent conversions
-settings-tools-max-concurrent-desc = Number of FFmpeg conversion jobs allowed to run simultaneously
+settings-tools-accel-desc = Shared by Converter and Compressor: choose automatic hardware detection, force hardware, or always use software encoding
+settings-tools-max-concurrent = Maximum concurrent jobs
+settings-tools-max-concurrent-desc = Shared limit for simultaneous FFmpeg conversion or compression jobs
 
 ## Terminal source filter
 terminal-source-all = All sources
@@ -819,20 +834,48 @@ state-deleted = Deleted
 tip-deleted-file = This file no longer exists on disk.
 state-unavailable = Unavailable
 ctx-remove-from-list = Remove from list
+ctx-add-favorite = Add to favorites
+ctx-remove-favorite = Remove from favorites
+tip-favorited = Favorited
 ctx-copy-original-url = Copy original URL
 
 # Auto Updater
 settings-section-updates = Updates
 pref-auto-check-updates = Automatically check for updates
-pref-auto-check-updates-info = Periodically check official GitHub Releases in the background (every 24 hours). Never installs without your approval.
+pref-auto-check-updates-info = Check for new ClipX releases in the background.
+pref-auto-download-updates = Automatically download updates
+pref-auto-download-updates-info = Download available updates silently in the background.
+pref-auto-install-updates = Install updates automatically
+pref-auto-install-updates-info = Apply prepared updates when ClipX is closed.
+pref-release-channel = Release channel
+pref-release-channel-stable = Stable
 pref-check-app-updates = Check for updates
 pref-check-updates-info = Query official ClipX releases now.
 pref-check-updates-btn = Check now
+pref-check-updates-download-btn = Download update
+pref-check-updates-restart-btn = Restart to update
 pref-check-updates-checking = Checking…
 pref-check-updates-up-to-date = ClipX is up to date.
 pref-current-version = Current version
 pref-last-checked = Last checked
 pref-last-checked-never = Never
+
+statusbar-update-checking = Checking for updates...
+statusbar-update-downloading = Downloading update...
+statusbar-update-downloading-pct = Downloading update · { $pct }%
+statusbar-update-verifying = Verifying update...
+statusbar-update-ready = Restart to update
+statusbar-update-installing = Installing update...
+statusbar-update-available = Update available · { $version }
+statusbar-update-failed = Update failed
+statusbar-update-ready-tooltip = Restart ClipX to apply { $version }
+statusbar-update-blocked = Finish { $count } active operation(s) before restarting to update.
+update-inline-downloading = Downloading { $version } · { $progress } ({ $speed })
+update-inline-verifying = Verifying integrity and provenance of { $version }…
+update-inline-ready = { $version } is verified and ready. It will be applied when ClipX closes.
+update-inline-ready-manual = { $version } is verified and ready. Restart ClipX to apply it.
+update-inline-available = Version { $version } is available ({ $size }).
+update-inline-bg-check-off = Automatic checking is disabled. You can still check manually.
 
 update-dialog-title = Update available
 update-dialog-current = Current version

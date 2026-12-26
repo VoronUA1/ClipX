@@ -24,13 +24,18 @@ pub(crate) struct CompressorUi {
 }
 
 impl CompressorUi {
-    pub fn new(tx: async_channel::Sender<CompressorRequest>) -> Self {
+    pub fn new(tx: async_channel::Sender<CompressorRequest>, prefs: &Settings) -> Self {
+        let default_output_dir = if prefs.compressor.output_dir.as_os_str().is_empty() {
+            clipx_platform::default_compressed_dir()
+        } else {
+            prefs.compressor.output_dir.clone()
+        };
         Self {
             tx,
             caps: FfmpegCapabilities::default(),
             jobs: Vec::new(),
             selected: None,
-            default_output_dir: clipx_platform::default_compressed_dir(),
+            default_output_dir,
             drag_active: false,
             progress_visible: false,
             progress_fading: false,
@@ -210,13 +215,19 @@ fn populate_compressor_menu(
 
     if state == CompressorState::Completed {
         if let Some(op) = data.output_path.clone() {
+            let w_open = data.weak.clone();
             m = m.item(
                 PopupMenuItem::element(move |_, _| {
                     library::menu_row(i18n::t("cmp-open-file"), "", p)
                 })
                 .icon(icon("play").small())
                 .accessibility_label(i18n::t("cmp-open-file"))
-                .on_click(move |_, _, _| clipx_platform::play_media(op.clone())),
+                .on_click(move |_, w, cx| {
+                    let p = op.clone();
+                    let _ = w_open.update(cx, |s, cx| {
+                        s.launch_media_with_spinner(("cmp", id), p, w, cx);
+                    });
+                }),
             );
         }
         let fold = out_folder.clone();
@@ -542,6 +553,10 @@ impl Screen {
             self.compressor.selected = Some(id);
         }
         if navigate {
+            if !self.prefs.compressor.enabled {
+                self.prefs.compressor.enabled = true;
+                self.save(cx);
+            }
             self.page(Page::Compressor, w, cx);
         }
         cx.notify();
@@ -808,11 +823,12 @@ impl Screen {
                 .w_full()
                 .flex_shrink_0()
                 .gap(px(8.))
-                .child(header)
+                .child(div().w_full().px_5().child(header))
                 .child(
                     col()
                         .w_full()
-                        .gap(px(6.))
+                        .border_t_1()
+                        .border_color(p.line.opacity(0.55))
                         .on_drop::<ExternalPaths>(cx.listener(|s, paths: &ExternalPaths, w, cx| {
                             s.compressor.drag_active = false;
                             s.add_files_to_compressor(paths.paths().to_vec(), false, w, cx);
@@ -886,23 +902,32 @@ impl Screen {
             .flex_1()
             .min_h_0()
             .w_full()
-            .px_5()
             .pt_4()
             .pb_5()
             .gap_4()
-            .child(drop_zone.with_spring(
-                "compressor-drop-height",
-                section_spring(expansion, self.prefs.reduce),
-                |d, expansion| {
-                    let t = expansion.clamp(0., 1.);
-                    d.min_h(relative(t))
-                        .py(px(18. + 12. * t))
-                        .gap(px(6. + 4. * t))
-                },
-            ))
+            .child(
+                div()
+                    .w_full()
+                    .px_5()
+                    .flex()
+                    .flex_col()
+                    .when(is_empty, |d| d.flex_1())
+                    .child(drop_zone.with_spring(
+                        "compressor-drop-height",
+                        section_spring(expansion, self.prefs.reduce),
+                        |d, expansion| {
+                            let t = expansion.clamp(0., 1.);
+                            d.min_h(relative(t))
+                                .py(px(18. + 12. * t))
+                                .gap(px(6. + 4. * t))
+                        },
+                    )),
+            )
             .when_some(queue_section, |d, q| d.child(q))
             .when_some(selected_panel, |d, (cmp_card, settings_card, dest_card)| {
-                d.child(cmp_card).child(settings_card).child(dest_card)
+                d.child(div().w_full().px_5().child(cmp_card))
+                    .child(div().w_full().px_5().child(settings_card))
+                    .child(div().w_full().px_5().child(dest_card))
             })
             .overflow_y_scrollbar();
 
@@ -1907,19 +1932,20 @@ impl Screen {
                             .icon(icon("folder-open").size(px(15.)))
                             .on_click(move |_, _, _| clipx_platform::open(dest_open.clone())),
                     ))
-                    .child(
+                    .child(crate::widgets::with_tooltip(
+                        "tip-cmp-browse",
+                        i18n::t("tip-choose-folder"),
                         Button::new("cmp-browse")
                             .outline()
-                            .h(px(34.))
-                            .px_4()
+                            .size(px(34.))
+                            .flex_shrink_0()
                             .rounded(px(7.))
                             .bg(p.bg)
-                            .text_color(p.text)
-                            .label(i18n::t("cmp-browse"))
+                            .icon(icon("folder").size(px(15.)))
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 s.pick_compressor_output_dir(id, w, cx)
                             })),
-                    ),
+                    )),
             )
             .into_any_element();
 
@@ -2045,18 +2071,6 @@ impl Screen {
 
         let mut actions = row().gap(px(4.)).flex_shrink_0().items_center();
         if state == CompressorState::Completed {
-            if let Some(path) = out_path {
-                actions = actions.child(crate::widgets::with_tooltip(
-                    ("tip-cmp-open", id as usize),
-                    i18n::t("cmp-open-file"),
-                    Button::new(("cmp-open", id as usize))
-                        .custom(btn_variant)
-                        .size(px(30.))
-                        .rounded(px(7.))
-                        .icon(icon("play").size(px(15.)))
-                        .on_click(move |_, _, _| clipx_platform::play_media(path.clone())),
-                ));
-            }
             actions = actions.child(crate::widgets::with_tooltip(
                 ("tip-cmp-dir", id as usize),
                 i18n::t("cmp-open-folder"),
@@ -2213,12 +2227,53 @@ impl Screen {
             });
 
         let selected = self.compressor.selected == Some(id);
-        crate::media_slot::media_slot_card(("cmp-job", id as usize), slot_style, selected, p)
+        let overlay_path = out_path.filter(|_| state == CompressorState::Completed && !deleted);
+        let overlay_loading = self.opening_media_slots.contains(&("cmp", id));
+        let overlay_visible =
+            overlay_loading || selected || self.hovered_media_slot == Some(("cmp", id));
+        let play_glyph = if job.kind == CompressKind::Image {
+            "external-link"
+        } else {
+            "play-filled"
+        };
+        let weak_cmp_open = weak.clone();
+        let thumb_el = crate::media_slot::thumbnail_with_overlay(
+            thumb,
+            slot_style,
+            overlay_path.map(|path| {
+                crate::media_slot::thumbnail_play_overlay(
+                    ("cmp-play-overlay", id as usize),
+                    ("cmp-play-ov", id as usize),
+                    play_glyph,
+                    i18n::t("cmp-open-file"),
+                    slot_style,
+                    overlay_visible,
+                    overlay_loading,
+                    reduce,
+                    move |_, w, cx| {
+                        let p = path.clone();
+                        let _ = weak_cmp_open.update(cx, |s, cx| {
+                            s.launch_media_with_spinner(("cmp", id), p, w, cx);
+                        });
+                    },
+                )
+            }),
+        );
+        crate::media_slot::media_slot_list_row(("cmp-job", id as usize), slot_style, selected, p)
+            .on_hover(cx.listener(move |s, hovered: &bool, _, cx| {
+                if *hovered {
+                    s.hovered_media_slot = Some(("cmp", id));
+                    cx.notify();
+                } else if s.hovered_media_slot == Some(("cmp", id)) {
+                    s.hovered_media_slot = None;
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.compressor.selected = Some(id);
                 cx.notify();
             }))
-            .child(thumb)
+            .child(thumb_el)
             .child(crate::media_slot::media_slot_content(
                 slot_style,
                 info,

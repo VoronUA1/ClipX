@@ -114,6 +114,7 @@ struct CompletedMenuData {
     missing: bool,
     id: i64,
     is_playlist: bool,
+    favorite: bool,
     from_history: bool,
     enter_enabled: bool,
     url: String,
@@ -287,11 +288,22 @@ fn populate_completed_menu(
     if data.missing {
         let remove = data.weak.clone();
         let props = data.weak.clone();
+        let w_unfav = data.weak.clone();
+        let is_fav = data.favorite;
         let url = data.url.clone();
         let copy = url.clone();
         return menu
             .action_context(data.handle.clone())
             .min_w(px(230.))
+            .when(is_fav, |m| {
+                m.item(
+                    PopupMenuItem::new(i18n::t("ctx-remove-favorite"))
+                        .icon(icon("star-filled").small().text_color(p.accent))
+                        .on_click(move |_, _, cx| {
+                            let _ = w_unfav.update(cx, |s, cx| s.set_favorite(id, false, cx));
+                        }),
+                )
+            })
             .item(
                 PopupMenuItem::new(i18n::t("ctx-remove-from-list"))
                     .icon(icon("x").small())
@@ -330,8 +342,10 @@ fn populate_completed_menu(
             );
     }
     let w_open = data.weak.clone();
+    let w_fav = data.weak.clone();
     let w_rename = data.weak.clone();
     let w_props = data.weak.clone();
+    let is_fav = data.favorite;
     let fp_tools = PathBuf::from(data.file_path.clone());
     let tools_cfg = ToolsMenuData {
         id,
@@ -369,7 +383,10 @@ fn populate_completed_menu(
                 .icon(icon("play").small())
                 .accessibility_label(i18n::t("ctx-open-file"))
                 .on_click(move |_, w, cx| {
-                    let _ = w_open.update(cx, |s, cx| s.open_completed_job(id, w, cx));
+                    let key = (if from_history { "history" } else { "job" }, id);
+                    let _ = w_open.update(cx, |s, cx| {
+                        s.open_completed_job_with_spinner(key, id, w, cx);
+                    });
                 }),
         );
     }
@@ -380,6 +397,19 @@ fn populate_completed_menu(
                 .accessibility_label(i18n::t(folder_key))
                 .on_click(move |_, _, _| clipx_platform::open(fold.clone())),
         )
+        .item({
+            let (fav_key, fav_glyph, fav_color) = if is_fav {
+                ("ctx-remove-favorite", "star-filled", p.accent)
+            } else {
+                ("ctx-add-favorite", "star", p.dim)
+            };
+            PopupMenuItem::element(move |_, _| menu_row(i18n::t(fav_key), "", p))
+                .icon(icon(fav_glyph).small().text_color(fav_color))
+                .accessibility_label(i18n::t(fav_key))
+                .on_click(move |_, _, cx| {
+                    let _ = w_fav.update(cx, |s, cx| s.set_favorite(id, !is_fav, cx));
+                })
+        })
         .separator()
         .item(
             PopupMenuItem::element(move |_, _| menu_row(i18n::t("ctx-copy-url"), "Ctrl+C", p))
@@ -693,6 +723,8 @@ struct MultiMenuData {
     queued_ids: Vec<i64>,
     priority_ids: Vec<i64>,
     common_priority: Option<DownloadPriority>,
+    fav_add_ids: Vec<i64>,
+    fav_rm_ids: Vec<i64>,
     from_history: bool,
     pause_ids: Vec<i64>,
     resume_ids: Vec<i64>,
@@ -721,6 +753,10 @@ fn populate_multi_menu(
     let urls = data.urls.clone();
     let all_ids = data.all_ids.clone();
     let queued_ids = data.queued_ids.clone();
+    let fav_add_ids = data.fav_add_ids.clone();
+    let fav_rm_ids = data.fav_rm_ids.clone();
+    let w_fav_add = data.weak.clone();
+    let w_fav_rm = data.weak.clone();
     let w_pause = data.weak.clone();
     let w_resume = data.weak.clone();
     let w_retry = data.weak.clone();
@@ -802,6 +838,35 @@ fn populate_multi_menu(
             window,
             cx,
         );
+    }
+    if !fav_add_ids.is_empty() || !fav_rm_ids.is_empty() {
+        m = m.separator();
+        if !fav_add_ids.is_empty() {
+            m = m.item(
+                PopupMenuItem::element(move |_, _| menu_row(i18n::t("ctx-add-favorite"), "", p))
+                    .icon(icon("star").small())
+                    .on_click(move |_, _, cx| {
+                        let _ = w_fav_add.update(cx, |s, cx| {
+                            for &id in &fav_add_ids {
+                                s.set_favorite(id, true, cx);
+                            }
+                        });
+                    }),
+            );
+        }
+        if !fav_rm_ids.is_empty() {
+            m = m.item(
+                PopupMenuItem::element(move |_, _| menu_row(i18n::t("ctx-remove-favorite"), "", p))
+                    .icon(icon("star-filled").small().text_color(p.accent))
+                    .on_click(move |_, _, cx| {
+                        let _ = w_fav_rm.update(cx, |s, cx| {
+                            for &id in &fav_rm_ids {
+                                s.set_favorite(id, false, cx);
+                            }
+                        });
+                    }),
+            );
+        }
     }
     m = m
         .separator()
@@ -1519,7 +1584,7 @@ impl Screen {
     pub(crate) fn matches_page(&self, j: &Job, page: Page) -> bool {
         match page {
             Page::Downloads => true,
-            Page::Completed => j.state == State::Completed,
+            Page::Favorites => j.favorite && j.state == State::Completed,
             Page::History => {
                 !j.history_hidden
                     && matches!(j.state, State::Completed | State::Failed | State::Cancelled)
@@ -1558,10 +1623,15 @@ impl Screen {
                 {
                     return false;
                 }
-                if let Some(st) = f.state
-                    && j.state != st
-                {
-                    return false;
+                if let Some(st) = f.state {
+                    let matches_state = if st == State::Failed {
+                        matches!(j.state, State::Failed | State::Interrupted)
+                    } else {
+                        j.state == st
+                    };
+                    if !matches_state {
+                        return false;
+                    }
                 }
                 if let Some(ref plat) = f.platform
                     && j.platform_name().as_deref() != Some(plat.as_str())
@@ -1708,7 +1778,15 @@ impl Screen {
             self.selected = HashSet::from([id]);
             self.selection_anchor = Some(id);
             if allow_open && ev.click_count() == 2 && self.prefs.open_on_double_click {
-                self.open_completed_job(id, w, cx);
+                let key = (
+                    if self.page == Page::History {
+                        "history"
+                    } else {
+                        "job"
+                    },
+                    id,
+                );
+                self.open_completed_job_with_spinner(key, id, w, cx);
             }
         }
         w.focus(&self.focus, cx);
@@ -1722,10 +1800,17 @@ impl Screen {
         let mut all_ids = Vec::new();
         let mut queued_ids = Vec::new();
         let mut priority_ids = Vec::new();
+        let mut fav_add_ids = Vec::new();
+        let mut fav_rm_ids = Vec::new();
         let mut common_priority: Option<Option<DownloadPriority>> = None;
         for j in &self.jobs {
             if !self.selected.contains(&j.id) {
                 continue;
+            }
+            if j.favorite {
+                fav_rm_ids.push(j.id);
+            } else if j.state == State::Completed && !j.missing() {
+                fav_add_ids.push(j.id);
             }
             if !j.missing() && j.state != State::Completed {
                 priority_ids.push(j.id);
@@ -1754,6 +1839,8 @@ impl Screen {
             queued_ids,
             priority_ids,
             common_priority: common_priority.flatten(),
+            fav_add_ids,
+            fav_rm_ids,
             from_history,
             pause_ids,
             resume_ids,
@@ -2390,11 +2477,21 @@ impl Screen {
             None
         };
         let has_meta = !meta_line.is_empty();
-        if playlist_counter.is_some() || has_meta || show_meta_status {
+        let fav_indicator = j.favorite.then(|| {
+            div()
+                .id(("fav-ind", id as usize))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .tooltip(crate::widgets::tooltip(i18n::t("tip-favorited")))
+                .child(icon("star-filled").size(px(12.)).text_color(p.accent))
+        });
+        if fav_indicator.is_some() || playlist_counter.is_some() || has_meta || show_meta_status {
             info = info.child(
                 row()
                     .min_w_0()
                     .gap(px(6.))
+                    .when_some(fav_indicator, |d, star| d.child(star))
                     .when_some(playlist_counter, |d, count_str| {
                         d.child(
                             caption(count_str, p)
@@ -2452,6 +2549,7 @@ impl Screen {
         let state = j.state;
         let url = j.url.clone();
         let title_str = j.name.clone();
+        let is_fav_job = j.favorite;
         let file_path_str = if j.file.as_os_str().is_empty() {
             j.folder.display().to_string()
         } else {
@@ -2541,8 +2639,48 @@ impl Screen {
         let multi_ctx = (!j.missing() && self.selected.len() > 1 && selected)
             .then(|| self.multi_menu_data(false, p, cx));
         let slot_style = crate::media_slot::MediaSlotSize::Regular.style();
+        let can_open_overlay = done && !missing && !is_playlist;
+        let overlay_loading = self.opening_media_slots.contains(&("job", id));
+        let overlay_visible =
+            overlay_loading || selected || self.hovered_media_slot == Some(("job", id));
+        let play_glyph = if j.media_kind() == MediaKind::Other {
+            "external-link"
+        } else {
+            "play-filled"
+        };
+        let weak_open = weak.clone();
+        let thumb_el = crate::media_slot::thumbnail_with_overlay(
+            full_bleed_job_thumbnail(j, slot_style, p, self.prefs.reduce),
+            slot_style,
+            can_open_overlay.then(|| {
+                crate::media_slot::thumbnail_play_overlay(
+                    ("job-play-overlay", id as usize),
+                    ("play-ov", id as usize),
+                    play_glyph,
+                    i18n::t("tip-open-file"),
+                    slot_style,
+                    overlay_visible,
+                    overlay_loading,
+                    self.prefs.reduce,
+                    move |_, w, cx| {
+                        let _ = weak_open.update(cx, |s, cx| {
+                            s.open_completed_job_with_spinner(("job", id), id, w, cx);
+                        });
+                    },
+                )
+            }),
+        );
         let slot =
-            crate::media_slot::media_slot_card(("job", id as usize), slot_style, selected, p)
+            crate::media_slot::media_slot_list_row(("job", id as usize), slot_style, selected, p)
+                .on_hover(cx.listener(move |s, hovered: &bool, _, cx| {
+                    if *hovered {
+                        s.hovered_media_slot = Some(("job", id));
+                        cx.notify();
+                    } else if s.hovered_media_slot == Some(("job", id)) {
+                        s.hovered_media_slot = None;
+                        cx.notify();
+                    }
+                }))
                 .when(!editing, |d| {
                     d.on_mouse_down(
                         MouseButton::Right,
@@ -2560,12 +2698,7 @@ impl Screen {
                         s.handle_item_click(id, ev, true, w, cx);
                     }))
                 })
-                .child(full_bleed_job_thumbnail(
-                    j,
-                    slot_style,
-                    p,
-                    self.prefs.reduce,
-                ))
+                .child(thumb_el)
                 .child(crate::media_slot::media_slot_content(
                     slot_style,
                     info,
@@ -2582,6 +2715,7 @@ impl Screen {
                         missing,
                         id,
                         is_playlist,
+                        favorite: is_fav_job,
                         from_history: false,
                         enter_enabled,
                         url: url.clone(),
@@ -2795,10 +2929,10 @@ impl Screen {
                         i18n::t("empty-downloads-title"),
                         i18n::t("empty-downloads-desc"),
                     ),
-                    Page::Completed => (
-                        "circle-check",
-                        i18n::t("empty-completed-title"),
-                        i18n::t("empty-completed-desc"),
+                    Page::Favorites => (
+                        "star",
+                        i18n::t("empty-favorites-title"),
+                        i18n::t("empty-favorites-desc"),
                     ),
                     Page::History => (
                         "rotate-ccw-clock",
@@ -2878,18 +3012,24 @@ impl Screen {
                     continue;
                 }
                 body = body.child(
-                    row().w_full().px_4().pt(px(10.)).pb(px(4.)).child(
-                        caption(i18n::t(group_key), p)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(11.5))
-                            .text_color(p.dim),
-                    ),
+                    row()
+                        .w_full()
+                        .px_4()
+                        .pt(px(10.))
+                        .pb(px(5.))
+                        .border_b_1()
+                        .border_color(p.line.opacity(0.45))
+                        .child(
+                            caption(i18n::t(group_key), p)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(11.5))
+                                .text_color(p.dim),
+                        ),
                 );
                 for idx in group_indices {
                     body = body.child(self.history_item(&self.jobs[idx], p, cx));
                 }
             }
-            body = body.pb(px(8.));
             return div()
                 .flex_1()
                 .min_h_0()
@@ -2917,7 +3057,6 @@ impl Screen {
             .flex_1()
             .min_h_0()
             .size_full()
-            .pt(px(4.))
             .border_t_1()
             .border_color(p.line)
             .child(list_el);
@@ -2936,6 +3075,7 @@ impl Screen {
             missing: j.missing(),
             id: j.id,
             is_playlist: j.playlist,
+            favorite: j.favorite,
             from_history,
             enter_enabled: self.prefs.open_on_enter,
             url: j.url.clone(),
@@ -3193,7 +3333,8 @@ impl Screen {
                                 .flex()
                                 .flex_col()
                                 .w_full()
-                                .gap(px(5.))
+                                .border_t_1()
+                                .border_color(p.line.opacity(0.55))
                                 .children(filtered.into_iter().map(|item| {
                                     let exists = !item.file.as_os_str().is_empty()
                                         && !unavailable_tracks.contains(&item.index);
@@ -3214,7 +3355,7 @@ impl Screen {
                                         track_style,
                                         p,
                                     );
-                                    crate::media_slot::media_slot_card_interactive(
+                                    crate::media_slot::media_slot_list_row_interactive(
                                         SharedString::from(format!("pl-pop-track-{id}-{item_idx}")),
                                         track_style,
                                         false,
@@ -3229,7 +3370,12 @@ impl Screen {
                                             });
                                             let _ = wt.update(cx, |s, cx| {
                                                 s.open_playlist_popover = None;
-                                                s.open_media_path(&file_path, w, cx);
+                                                s.launch_media_with_spinner(
+                                                    ("job", id),
+                                                    file_path.clone(),
+                                                    w,
+                                                    cx,
+                                                );
                                             });
                                         })
                                     })
@@ -3291,17 +3437,6 @@ impl Screen {
                         })
                 });
             actions = actions.child(tracks_popover);
-        } else {
-            actions = actions.child(crate::widgets::with_tooltip(
-                ("tip-open", id as usize),
-                i18n::t("tip-open-file"),
-                Button::new("open")
-                    .custom(slot_action_variant(p, cx))
-                    .size(px(32.))
-                    .rounded(px(7.))
-                    .icon(icon("play").size(px(16.)))
-                    .on_click(cx.listener(move |s, _, w, cx| s.open_completed_job(id, w, cx))),
-            ));
         }
         let menu_data = self.completed_menu_data(j, from_history, p, cx);
         actions.child(self.more_menu_trigger(id, p, cx, move |menu, w, cx| {
@@ -3362,12 +3497,52 @@ impl Screen {
         let has_details = !details.is_empty();
         let show_hist_status = !deleted && (!done || j.missing());
         let hist_style = crate::media_slot::MediaSlotSize::History.style();
-        let slot = crate::media_slot::media_slot_card(
+        let can_open_overlay = done && !j.missing() && !j.playlist;
+        let overlay_loading = self.opening_media_slots.contains(&("history", id));
+        let overlay_visible =
+            overlay_loading || selected || self.hovered_media_slot == Some(("history", id));
+        let play_glyph = if j.media_kind() == MediaKind::Other {
+            "external-link"
+        } else {
+            "play-filled"
+        };
+        let weak_hist_open = cx.weak_entity();
+        let hist_thumb = crate::media_slot::thumbnail_with_overlay(
+            full_bleed_job_thumbnail(j, hist_style, p, self.prefs.reduce),
+            hist_style,
+            can_open_overlay.then(|| {
+                crate::media_slot::thumbnail_play_overlay(
+                    ("hist-play-overlay", id as usize),
+                    ("hist-play-ov", id as usize),
+                    play_glyph,
+                    i18n::t("tip-open-file"),
+                    hist_style,
+                    overlay_visible,
+                    overlay_loading,
+                    self.prefs.reduce,
+                    move |_, w, cx| {
+                        let _ = weak_hist_open.update(cx, |s, cx| {
+                            s.open_completed_job_with_spinner(("history", id), id, w, cx);
+                        });
+                    },
+                )
+            }),
+        );
+        let slot = crate::media_slot::media_slot_list_row(
             ("history-item", id as usize),
             hist_style,
             selected,
             p,
         )
+        .on_hover(cx.listener(move |s, hovered: &bool, _, cx| {
+            if *hovered {
+                s.hovered_media_slot = Some(("history", id));
+                cx.notify();
+            } else if s.hovered_media_slot == Some(("history", id)) {
+                s.hovered_media_slot = None;
+                cx.notify();
+            }
+        }))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |s, _, w, cx| {
@@ -3383,12 +3558,7 @@ impl Screen {
             cx.stop_propagation();
             s.handle_item_click(id, ev, true, w, cx);
         }))
-        .child(full_bleed_job_thumbnail(
-            j,
-            hist_style,
-            p,
-            self.prefs.reduce,
-        ))
+        .child(hist_thumb)
         .child(crate::media_slot::media_slot_content(
             hist_style,
             col()
@@ -3401,12 +3571,25 @@ impl Screen {
                     "hist-badge",
                     self.prefs.metadata.show_type_icons,
                 ))
-                .when(has_details || show_hist_status, |d| {
+                .when(j.favorite || has_details || show_hist_status, |d| {
                     d.child(
                         row()
                             .min_w_0()
                             .gap(px(6.))
                             .items_center()
+                            .when(j.favorite, |d| {
+                                d.child(
+                                    div()
+                                        .id(("hist-fav-ind", id as usize))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .tooltip(crate::widgets::tooltip(i18n::t("tip-favorited")))
+                                        .child(
+                                            icon("star-filled").size(px(12.)).text_color(p.accent),
+                                        ),
+                                )
+                            })
                             .when(has_details, |d| {
                                 d.child(
                                     caption(details.join(" · "), p)
@@ -3452,33 +3635,6 @@ impl Screen {
         let vis_indices = self.visible(cx);
         let vis_ids: Vec<i64> = vis_indices.iter().map(|&i| self.jobs[i].id).collect();
         let has_any = !vis_ids.is_empty();
-        // Strictly scope destructive/removal actions to currently selected visible items.
-        // Never treat an empty selection as "all items".
-        let scoped_ids: Vec<i64> = vis_ids
-            .iter()
-            .copied()
-            .filter(|id| self.selected.contains(id))
-            .collect();
-        let removable_ids: Vec<i64> = scoped_ids
-            .iter()
-            .copied()
-            .filter(|id| {
-                self.jobs
-                    .iter()
-                    .find(|j| j.id == *id)
-                    .is_some_and(|j| !matches!(j.state, State::Downloading | State::Processing))
-            })
-            .collect();
-        let deletable_ids: Vec<i64> = scoped_ids
-            .iter()
-            .copied()
-            .filter(|id| {
-                self.jobs
-                    .iter()
-                    .find(|j| j.id == *id)
-                    .is_some_and(|j| !j.missing() && j.state != State::Queued)
-            })
-            .collect();
         let base_area = col()
             .id(("list-bg-area", page as usize))
             .flex_1()
@@ -3521,7 +3677,6 @@ impl Screen {
                 base_area
                     .context_menu(move |menu, _, _| {
                         let w1 = weak.clone();
-                        let w3 = weak.clone();
                         let w4 = weak.clone();
                         let w5 = weak.clone();
                         let w6 = weak.clone();
@@ -3535,15 +3690,6 @@ impl Screen {
                             .icon(icon("plus").small())
                             .on_click(move |_, w, cx| {
                                 let _ = w1.update(cx, |s, cx| s.new_download(w, cx));
-                            }),
-                        )
-                        .item(
-                            PopupMenuItem::element(move |_, _| {
-                                menu_row(i18n::t("ctx-paste-url"), "", p)
-                            })
-                            .icon(icon("clipboard").small())
-                            .on_click(move |_, w, cx| {
-                                let _ = w3.update(cx, |s, cx| s.paste_url_to_unified(w, cx));
                             }),
                         )
                         .separator()
@@ -3741,16 +3887,18 @@ impl Screen {
                     })
                     .into_any_element()
             }
-            Page::Completed => {
-                let can_rm = !removable_ids.is_empty();
-                let can_del = !deletable_ids.is_empty();
+            Page::Favorites => {
+                let fav_sel: Vec<i64> = vis_ids
+                    .iter()
+                    .copied()
+                    .filter(|id| self.selected.contains(id))
+                    .collect();
+                let can_unfav = !fav_sel.is_empty();
                 base_area
                     .context_menu(move |menu, _, _| {
                         let w1 = weak.clone();
                         let w2 = weak.clone();
-                        let w3 = weak.clone();
-                        let rm_ids = removable_ids.clone();
-                        let del_ids = deletable_ids.clone();
+                        let unfav_ids = fav_sel.clone();
                         menu.item(
                             PopupMenuItem::element(move |_, _| {
                                 menu_row_enabled(i18n::t("ctx-select-all"), "Ctrl+A", has_any, p)
@@ -3776,62 +3924,27 @@ impl Screen {
                         .separator()
                         .item(
                             PopupMenuItem::element(move |_, _| {
-                                menu_row_enabled(i18n::t("ctx-remove-from-list"), "", can_rm, p)
+                                menu_row_enabled(i18n::t("ctx-remove-favorite"), "", can_unfav, p)
                             })
-                            .icon(icon("x").small().text_color(if can_rm {
-                                p.dim
+                            .icon(icon("star-filled").small().text_color(if can_unfav {
+                                p.accent
                             } else {
                                 p.dim.opacity(0.4)
                             }))
-                            .disabled(!can_rm)
+                            .disabled(!can_unfav)
                             .on_click(move |_, _, cx| {
-                                if !can_rm {
+                                if !can_unfav {
                                     return;
                                 }
                                 let _ = w2.update(cx, |s, cx| {
-                                    // Re-validate selection inside callback to prevent accidental removal.
-                                    let valid: Vec<i64> = rm_ids
+                                    let valid: Vec<i64> = unfav_ids
                                         .iter()
                                         .copied()
                                         .filter(|id| s.selected.contains(id))
                                         .collect();
-                                    if valid.is_empty() {
-                                        return;
-                                    }
                                     for id in valid {
-                                        s.send(Request::Remove(id));
+                                        s.set_favorite(id, false, cx);
                                     }
-                                    s.selected.clear();
-                                    s.selection_anchor = None;
-                                    cx.notify();
-                                });
-                            }),
-                        )
-                        .item(
-                            PopupMenuItem::element(move |_, _| {
-                                menu_row_enabled(i18n::t("ctx-delete-files"), "", can_del, p)
-                            })
-                            .icon(icon("trash").small().text_color(if can_del {
-                                p.bad
-                            } else {
-                                p.dim.opacity(0.4)
-                            }))
-                            .disabled(!can_del)
-                            .on_click(move |_, w, cx| {
-                                if !can_del {
-                                    return;
-                                }
-                                let _ = w3.update(cx, |s, cx| {
-                                    // Re-validate selection inside callback to prevent accidental deletion.
-                                    let valid: Vec<i64> = del_ids
-                                        .iter()
-                                        .copied()
-                                        .filter(|id| s.selected.contains(id))
-                                        .collect();
-                                    if valid.is_empty() {
-                                        return;
-                                    }
-                                    s.delete_ids_confirm(valid, w, cx);
                                 });
                             }),
                         )

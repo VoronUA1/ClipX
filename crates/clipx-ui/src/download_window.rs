@@ -329,7 +329,8 @@ impl NewDownloadView {
         } else {
             w.focus(&view.single_url.read(cx).focus_handle(cx), cx);
         }
-        if prefill_from_clipboard && initial_url.is_empty() {
+        let auto_paste = prefs.auto_paste_links;
+        if prefill_from_clipboard && auto_paste && initial_url.is_empty() {
             view.prefill_from_clipboard_async(w, cx);
         }
         view
@@ -395,12 +396,15 @@ impl NewDownloadView {
                 self.single_url.update(cx, |s, cx| s.set_value(url, w, cx));
             }
         } else if prefill_from_clipboard {
+            let auto_paste = cx
+                .try_global::<AppController>()
+                .is_none_or(|c| c.prefs.auto_paste_links);
             let empty = if mode == DownloadMode::Batch {
                 self.batch_links.read(cx).value().trim().is_empty()
             } else {
                 self.single_url.read(cx).value().trim().is_empty()
             };
-            if empty {
+            if auto_paste && empty {
                 self.prefill_from_clipboard_async(w, cx);
             }
         }
@@ -420,6 +424,12 @@ impl NewDownloadView {
     }
 
     fn prefill_from_clipboard_async(&self, w: &mut Window, cx: &mut Context<Self>) {
+        let auto_paste = cx
+            .try_global::<AppController>()
+            .is_none_or(|c| c.prefs.auto_paste_links);
+        if !auto_paste {
+            return;
+        }
         let Some(read) = clipboard::read(cx, false) else {
             return;
         };
@@ -430,7 +440,10 @@ impl NewDownloadView {
                 return;
             }
             let _ = this.update_in(cx, |v, w, cx| {
-                if !matches!(v.stage, UnifiedStage::Entry) {
+                let still_enabled = cx
+                    .try_global::<AppController>()
+                    .is_none_or(|c| c.prefs.auto_paste_links);
+                if !still_enabled || !matches!(v.stage, UnifiedStage::Entry) {
                     return;
                 }
                 if v.mode == DownloadMode::Batch {
@@ -2111,7 +2124,7 @@ impl NewDownloadView {
                     .flex_shrink_0()
                     .h(px(22.))
                     .px(px(6.))
-                    .gap(px(5.))
+                    .gap(px(4.))
                     .items_center()
                     .rounded(px(5.))
                     .cursor_pointer()
@@ -2122,7 +2135,6 @@ impl NewDownloadView {
                     .on_click(|_, _, cx| {
                         crate::profiles_window::open_profiles_window(cx);
                     })
-                    .child(icon("settings").size(px(12.5)).flex_shrink_0())
                     .child(i18n::t("profile-manage"))
                     .child(icon("external-link").size(px(11.5)).flex_shrink_0());
 
@@ -2835,10 +2847,7 @@ impl Render for NewDownloadView {
                         )
                     }),
             )
-            .when_some(
-                theme_reveal::overlay(theme_reveal::RevealWindowKind::Secondary, cx),
-                |d, el| d.child(el),
-            )
+            .when_some(theme_transition::driver(cx), |d, el| d.child(el))
     }
 }
 

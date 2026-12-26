@@ -5,11 +5,18 @@ use clipx_updater::github::{
     parse_checksums_entry, parse_sha256_hex, select_latest_stable_from_list_json,
 };
 use clipx_updater::install::{
-    InstallMode, is_parent_dir_writable, replace_appimage_atomic, rollback_appimage,
+    InstallMode, PendingLaunchRecord, STAGING_HEADROOM_BYTES, StagedUpdateManifest,
+    StartupUpdateOutcome, UpdateDbSnapshot, UpdaterLock, apply_prepared_update_in,
+    confirm_pending_update_in, disk_space_precheck, inspect_pending_on_startup_in,
+    is_package_manager_managed, is_parent_dir_writable, is_version_skipped_for_auto,
+    replace_appimage_atomic, revalidate_staged_artifact_in, rollback_appimage, staged_dir,
+    windows_installer_args,
 };
 use clipx_updater::sigstore::{ExpectedProvenance, verify_github_attestations};
 use clipx_updater::version::ClipxVersion;
-use clipx_updater::{UpdateState, UpdaterStartConfig, start_updater};
+use clipx_updater::{
+    DEFAULT_CHECK_INTERVAL, UpdateState, UpdaterStartConfig, retry_backoff_delay, start_updater,
+};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -534,6 +541,7 @@ fn updater_rejects_bad_hash_and_missing_attestation() {
         .unwrap();
 
     // Case 1: Bad SHA-256 fails closed
+    let stage1 = tempfile::tempdir().unwrap();
     let client = start_updater(
         &rt,
         UpdaterStartConfig {
@@ -543,11 +551,16 @@ fn updater_rejects_bad_hash_and_missing_attestation() {
                 repo_slug: "vegecederi/ClipX".into(),
             },
             installed_version: ClipxVersion::new(26, 3, 0),
+            install_mode: Some(InstallMode::WindowsInstaller),
+            staging_dir: Some(stage1.path().to_path_buf()),
             auto_check: false,
+            auto_download: false,
+            auto_install: true,
             last_checked: None,
             cached_etag: None,
             check_interval: Duration::from_secs(3600),
             startup_delay: Duration::from_secs(3600),
+            startup_notice: None,
         },
     );
     client.check_now(true);
@@ -573,6 +586,7 @@ fn updater_rejects_bad_hash_and_missing_attestation() {
     client.quit();
 
     // Case 2: Valid SHA-256 WITHOUT cryptographic provenance attestation fails closed!
+    let stage2 = tempfile::tempdir().unwrap();
     let client2 = start_updater(
         &rt,
         UpdaterStartConfig {
@@ -582,11 +596,16 @@ fn updater_rejects_bad_hash_and_missing_attestation() {
                 repo_slug: "no-att/ClipX".into(),
             },
             installed_version: ClipxVersion::new(26, 3, 0),
+            install_mode: Some(InstallMode::WindowsInstaller),
+            staging_dir: Some(stage2.path().to_path_buf()),
             auto_check: false,
+            auto_download: false,
+            auto_install: true,
             last_checked: None,
             cached_etag: None,
             check_interval: Duration::from_secs(3600),
             startup_delay: Duration::from_secs(3600),
+            startup_notice: None,
         },
     );
     client2.check_now(true);
@@ -616,4 +635,396 @@ fn updater_rejects_bad_hash_and_missing_attestation() {
     }
     assert!(saw_att_fail);
     client2.quit();
+}
+
+// ---------------------------------------------------------------------------
+// 4. Silent updater policies, locking, Inno args, staging validation & rollback
+// ---------------------------------------------------------------------------
+
+#[test]
+fn retry_backoff_respects_exponential_cap_and_retry_after() {
+    assert_eq!(retry_backoff_delay(1, None), Duration::from_secs(60));
+    assert_eq!(retry_backoff_delay(2, None), Duration::from_secs(300));
+    assert_eq!(retry_backoff_delay(3, None), Duration::from_secs(900));
+    assert_eq!(retry_backoff_delay(4, None), Duration::from_secs(3600));
+    assert_eq!(retry_backoff_delay(9, None), Duration::from_secs(3600));
+    assert_eq!(
+        retry_backoff_delay(1, Some(1800)),
+        Duration::from_secs(1800)
+    );
+    assert_eq!(
+        retry_backoff_delay(1, Some(999_999)),
+        DEFAULT_CHECK_INTERVAL
+    );
+}
+
+#[test]
+fn updater_lock_blocks_concurrent_acquisition_and_releases_on_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock1 = UpdaterLock::try_acquire(dir.path()).expect("first lock must succeed");
+    assert!(
+        UpdaterLock::try_acquire(dir.path()).is_err(),
+        "second concurrent lock must fail"
+    );
+    drop(lock1);
+    let _lock2 = UpdaterLock::try_acquire(dir.path()).expect("lock must succeed after drop");
+}
+
+#[test]
+fn disk_space_precheck_and_package_manager_guards() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(disk_space_precheck(dir.path(), STAGING_HEADROOM_BYTES / 1024).is_ok());
+    assert!(disk_space_precheck(dir.path(), u64::MAX / 2).is_err());
+
+    assert!(is_package_manager_managed(Path::new("/usr/bin/clipx-app")));
+    assert!(is_package_manager_managed(Path::new(
+        "/nix/store/abc-clipx/bin/clipx-app"
+    )));
+    assert!(is_package_manager_managed(Path::new(
+        "/snap/clipx/current/clipx-app"
+    )));
+    assert!(is_package_manager_managed(Path::new(
+        "/var/lib/flatpak/app/clipx"
+    )));
+    assert!(!is_package_manager_managed(Path::new(
+        "/home/user/Applications/ClipX.AppImage"
+    )));
+}
+
+#[test]
+fn windows_silent_inno_args_are_safe_and_explicit() {
+    let exit_args =
+        windows_installer_args(false, Some(Path::new(r"C:\Users\Me\inno.log"))).unwrap();
+    assert!(exit_args.contains(&"/VERYSILENT".to_owned()));
+    assert!(exit_args.contains(&"/SUPPRESSMSGBOXES".to_owned()));
+    assert!(exit_args.contains(&"/NORESTART".to_owned()));
+    assert!(exit_args.contains(&"/CLOSEAPPLICATIONS".to_owned()));
+    assert!(!exit_args.contains(&"/CLIPX_RELAUNCH=1".to_owned()));
+    assert!(exit_args.iter().any(|a| a == r"/LOG=C:\Users\Me\inno.log"));
+
+    let restart_args = windows_installer_args(true, None).unwrap();
+    assert!(restart_args.contains(&"/RESTARTAPPLICATIONS".to_owned()));
+    assert!(restart_args.contains(&"/CLIPX_RELAUNCH=1".to_owned()));
+
+    assert!(windows_installer_args(false, Some(Path::new("bad\npath.log"))).is_err());
+}
+
+#[test]
+fn auto_download_flag_gates_silent_download_independently_of_manual_check() {
+    let payload = b"fake-release-bytes".to_vec();
+    let real_sha = clipx_updater::github::hex_lower(&Sha256::digest(&payload));
+    let base_holder = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let base_clone = base_holder.clone();
+    let payload_clone = payload.clone();
+
+    let base = spawn_local_server(move |path| {
+        let base_url = base_clone.lock().unwrap().clone();
+        if path == "/repos/vegecederi/ClipX/releases/latest" {
+            let body = serde_json::json!({
+                "tag_name": "v26.5",
+                "html_url": format!("{base_url}/vegecederi/ClipX/releases/tag/v26.5"),
+                "draft": false,
+                "prerelease": false,
+                "assets": [{
+                    "name": PlatformTarget::current().unwrap().expected_asset_name(ClipxVersion::new(26, 5, 0)),
+                    "browser_download_url": format!("{base_url}/download/v26.5"),
+                    "size": payload_clone.len(),
+                    "digest": format!("sha256:{real_sha}")
+                }]
+            });
+            return (200, vec![], serde_json::to_vec(&body).unwrap());
+        }
+        if path == "/download/v26.5" {
+            return (200, vec![], payload_clone.clone());
+        }
+        if path.contains("/attestations/") {
+            return (200, vec![], br#"{"attestations":[]}"#.to_vec());
+        }
+        (404, vec![], vec![])
+    });
+    *base_holder.lock().unwrap() = base.clone();
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    // auto_check = false still permits manual check; auto_download = true starts silent download immediately.
+    let stage = tempfile::tempdir().unwrap();
+    let client = start_updater(
+        &rt,
+        UpdaterStartConfig {
+            source: ReleaseSource {
+                api_base: base,
+                allow_insecure_localhost: true,
+                repo_slug: "vegecederi/ClipX".into(),
+            },
+            installed_version: ClipxVersion::new(26, 4, 2),
+            install_mode: Some(InstallMode::WindowsInstaller),
+            staging_dir: Some(stage.path().to_path_buf()),
+            auto_check: false,
+            auto_download: true,
+            auto_install: true,
+            last_checked: None,
+            cached_etag: None,
+            check_interval: Duration::from_secs(3600),
+            startup_delay: Duration::from_secs(3600),
+            startup_notice: None,
+        },
+    );
+    client.check_now(true);
+    let mut saw_auto_downloading = false;
+    let mut saw_att_fail = false;
+    for _ in 0..20 {
+        let Ok(evt) = client.rx.recv_blocking() else {
+            break;
+        };
+        if let clipx_updater::UpdaterEvent::StateChanged(state) = evt {
+            match state {
+                UpdateState::Downloading { .. } => saw_auto_downloading = true,
+                UpdateState::Failed { .. } => {
+                    saw_att_fail = true;
+                    break;
+                }
+                UpdateState::ReadyToInstall { .. } => panic!("unattested artifact must fail"),
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        saw_auto_downloading,
+        "auto_download=true must auto-start download"
+    );
+    assert!(saw_att_fail, "unattested download must fail closed");
+    client.quit();
+}
+
+#[test]
+fn staged_revalidation_rejects_downgrade_tampering_and_symlinks() {
+    let dir = tempfile::tempdir().unwrap();
+    let updates_dir = dir.path();
+    let sdir = staged_dir(updates_dir);
+    std::fs::create_dir_all(&sdir).unwrap();
+    let target = PlatformTarget::current().unwrap();
+    let payload_path = sdir.join(target.expected_asset_name(ClipxVersion::new(26, 5, 0)));
+    let payload = b"sample-binary";
+    std::fs::write(&payload_path, payload).unwrap();
+    let att_path = sdir.join("attestation.json");
+    std::fs::write(&att_path, br#"{"attestations":[]}"#).unwrap();
+    let sha = clipx_updater::github::hex_lower(&Sha256::digest(payload));
+
+    let manifest = StagedUpdateManifest {
+        tag_name: "v26.5".into(),
+        html_url: "https://github.com/vegecederi/ClipX/releases/tag/v26.5".into(),
+        asset_name: target.expected_asset_name(ClipxVersion::new(26, 5, 0)),
+        sha256_hex: sha.clone(),
+        size_bytes: payload.len() as u64,
+        checksums_sha256_hex: None,
+        platform: target.id().into(),
+        installed_from_version: "v26.4.2".into(),
+        signer_uri: "test".into(),
+        log_index: "0".into(),
+        payload_path: payload_path.clone(),
+        attestation_path: att_path,
+    };
+
+    // Downgrade rejected
+    assert!(
+        revalidate_staged_artifact_in(updates_dir, &manifest, ClipxVersion::new(26, 6, 0), target)
+            .is_err()
+    );
+    // Platform mismatch rejected
+    let other_target = match target {
+        PlatformTarget::LinuxX86_64 => PlatformTarget::WindowsX86_64,
+        PlatformTarget::WindowsX86_64 => PlatformTarget::LinuxX86_64,
+    };
+    assert!(
+        revalidate_staged_artifact_in(
+            updates_dir,
+            &manifest,
+            ClipxVersion::new(26, 4, 2),
+            other_target
+        )
+        .is_err()
+    );
+    // Missing/empty attestation fails closed even with valid SHA-256
+    assert!(
+        revalidate_staged_artifact_in(updates_dir, &manifest, ClipxVersion::new(26, 4, 2), target)
+            .is_err()
+    );
+    // Tampered payload rejected
+    std::fs::write(&payload_path, b"tampered-byte").unwrap();
+    assert!(
+        apply_prepared_update_in(
+            updates_dir,
+            &InstallMode::Development,
+            &manifest,
+            ClipxVersion::new(26, 4, 2),
+            target,
+            None,
+            false
+        )
+        .is_err()
+    );
+    // Escaping path rejected
+    let mut escaped = manifest;
+    escaped.payload_path = dir.path().join("outside.AppImage");
+    std::fs::write(&escaped.payload_path, payload).unwrap();
+    assert!(
+        revalidate_staged_artifact_in(updates_dir, &escaped, ClipxVersion::new(26, 4, 2), target)
+            .is_err()
+    );
+}
+
+#[test]
+fn pending_startup_confirm_rollback_and_schema_safe_db_recovery() {
+    // 1. Healthy startup confirms update and removes backups.
+    let tmp = tempfile::tempdir().unwrap();
+    let updates_dir = tmp.path().join("updates");
+    let data_dir = tmp.path().join("data");
+    std::fs::create_dir_all(&updates_dir).unwrap();
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let appimage = tmp.path().join("ClipX.AppImage");
+    let backup = tmp.path().join(".ClipX.AppImage.bak");
+    std::fs::write(&appimage, b"v26.5-good").unwrap();
+    std::fs::write(&backup, b"v26.4.2-old").unwrap();
+    let db_bak_dir = updates_dir.join("db-backup-v26.4.2");
+    std::fs::create_dir_all(&db_bak_dir).unwrap();
+    let db_bak_file = db_bak_dir.join("history.sqlite");
+    std::fs::write(&db_bak_file, b"old-db").unwrap();
+
+    let rec = PendingLaunchRecord {
+        from_version: "v26.4.2".into(),
+        target_version: "v26.5".into(),
+        platform: "linux-x86_64".into(),
+        target_path: Some(appimage.clone()),
+        backup_path: Some(backup.clone()),
+        db_backup: Some(UpdateDbSnapshot {
+            dir: db_bak_dir.clone(),
+            sqlite_path: db_bak_file,
+            settings_path: None,
+            schema_version: 1,
+        }),
+        inno_log_path: None,
+        attempts: 0,
+        created_at: 1,
+        relaunch: true,
+    };
+    std::fs::write(
+        updates_dir.join("pending-launch.json"),
+        serde_json::to_vec(&rec).unwrap(),
+    )
+    .unwrap();
+
+    match inspect_pending_on_startup_in(
+        &updates_dir,
+        ClipxVersion::new(26, 5, 0),
+        &data_dir,
+        |_| Ok(1),
+    ) {
+        StartupUpdateOutcome::AwaitingConfirmation { record, .. } => {
+            assert_eq!(record.attempts, 1);
+            confirm_pending_update_in(&updates_dir, &record);
+            assert!(!backup.exists());
+            assert!(!db_bak_dir.exists());
+            assert!(!updates_dir.join("pending-launch.json").exists());
+        }
+        other => panic!("expected AwaitingConfirmation, got {other:?}"),
+    }
+
+    // 2. Repeated crash rolls back AppImage, skips broken version, preserves COMPATIBLE live DB.
+    let live_db = data_dir.join("history.sqlite");
+    std::fs::write(&live_db, b"newer-user-favorites").unwrap();
+    std::fs::write(&backup, b"v26.4.2-safe").unwrap();
+    std::fs::create_dir_all(&db_bak_dir).unwrap();
+    std::fs::write(db_bak_dir.join("history.sqlite"), b"older-snapshot").unwrap();
+    let crashed = PendingLaunchRecord {
+        attempts: 2,
+        ..rec.clone()
+    };
+    std::fs::write(
+        updates_dir.join("pending-launch.json"),
+        serde_json::to_vec(&crashed).unwrap(),
+    )
+    .unwrap();
+    match inspect_pending_on_startup_in(
+        &updates_dir,
+        ClipxVersion::new(26, 5, 0),
+        &data_dir,
+        |_| Ok(1), // same schema version -> compatible!
+    ) {
+        StartupUpdateOutcome::RolledBack { db_restored, .. } => {
+            assert!(!db_restored, "compatible live DB must NOT be overwritten");
+            assert_eq!(std::fs::read(&appimage).unwrap(), b"v26.4.2-safe");
+            assert_eq!(std::fs::read(&live_db).unwrap(), b"newer-user-favorites");
+            assert!(is_version_skipped_for_auto(&updates_dir, "v26.5"));
+        }
+        other => panic!("expected RolledBack, got {other:?}"),
+    }
+
+    // 3. Incompatible newer SQLite schema quarantines live DB and restores snapshot safely.
+    std::fs::write(&backup, b"v26.4.2-safe-2").unwrap();
+    std::fs::write(
+        updates_dir.join("pending-launch.json"),
+        serde_json::to_vec(&crashed).unwrap(),
+    )
+    .unwrap();
+    match inspect_pending_on_startup_in(
+        &updates_dir,
+        ClipxVersion::new(26, 5, 0),
+        &data_dir,
+        |_| Ok(2), // strictly newer schema version -> incompatible with v26.4.2!
+    ) {
+        StartupUpdateOutcome::RolledBack { db_restored, .. } => {
+            assert!(db_restored, "incompatible schema DB must restore snapshot");
+            assert_eq!(std::fs::read(&live_db).unwrap(), b"older-snapshot");
+            let quarantined_exists = std::fs::read_dir(&data_dir).unwrap().flatten().any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("history.sqlite.pre-rollback-")
+            });
+            assert!(
+                quarantined_exists,
+                "incompatible live DB must be quarantined, not deleted"
+            );
+        }
+        other => panic!("expected RolledBack with DB restore, got {other:?}"),
+    }
+
+    // 4. Stalled Windows/Inno update reports log tail error instead of looping.
+    let log_file = updates_dir.join("inno-update.log");
+    std::fs::write(
+        &log_file,
+        "Line 1\nError: Access denied replacing clipx.exe\n",
+    )
+    .unwrap();
+    let stalled = PendingLaunchRecord {
+        target_path: None,
+        backup_path: None,
+        db_backup: None,
+        inno_log_path: Some(log_file),
+        attempts: 0,
+        ..rec
+    };
+    std::fs::write(
+        updates_dir.join("pending-launch.json"),
+        serde_json::to_vec(&stalled).unwrap(),
+    )
+    .unwrap();
+    match inspect_pending_on_startup_in(
+        &updates_dir,
+        ClipxVersion::new(26, 4, 2),
+        &data_dir,
+        |_| Ok(1),
+    ) {
+        StartupUpdateOutcome::Failed { reason, .. } => {
+            assert!(
+                reason.contains("Access denied"),
+                "unexpected reason: {reason}"
+            );
+            assert!(!updates_dir.join("pending-launch.json").exists());
+        }
+        other => panic!("expected Failed with Inno log summary, got {other:?}"),
+    }
 }

@@ -504,6 +504,15 @@ pub fn open_url(url: String) {
 pub fn play_media(path: PathBuf) {
     open(path);
 }
+
+/// Opens a local media file synchronously and returns the real launch result.
+/// Call off the UI render thread so callers can surface pending/error state cleanly.
+pub fn play_media_blocking(path: PathBuf) -> Result<(), String> {
+    if path.as_os_str().is_empty() || !path.exists() {
+        return Err("File not found".to_string());
+    }
+    open::that(path).map_err(|e| e.to_string())
+}
 /// Payload for a native OS desktop notification.
 #[derive(Debug, Clone)]
 pub struct NativeNotification {
@@ -1426,5 +1435,19 @@ mod tests {
         assert_eq!(rgb_u32_to_colorref(0x2c2e34), 0x00342e2c);
         assert_eq!(rgb_u32_to_colorref(0xffffff), 0x00ffffff);
         assert_eq!(rgb_u32_to_colorref(0x000000), 0x00000000);
+    }
+
+    #[test]
+    fn play_media_blocking_rejects_empty_and_missing_paths() {
+        assert_eq!(
+            play_media_blocking(PathBuf::new()),
+            Err("File not found".into())
+        );
+        let missing = std::env::temp_dir().join(format!(
+            "clipx-nonexistent-play-test-{}.mp4",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&missing);
+        assert_eq!(play_media_blocking(missing), Err("File not found".into()));
     }
 }

@@ -1,6 +1,6 @@
-; ClipX 26.4.1 — Inno Setup Installer Script
+; ClipX 26.4.2 — Inno Setup Installer Script
 #define MyAppName "ClipX"
-#define MyAppVersion "26.4.1"
+#define MyAppVersion "26.4.2"
 #define MyAppPublisher "vegecederi"
 #define MyAppURL "https://github.com/vegecederi/ClipX"
 #define MyAppExeName "clipx.exe"
@@ -19,7 +19,7 @@ DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 LicenseFile=..\..\LICENSE
 OutputDir=..\..\dist
-OutputBaseFilename=ClipX-26.4.1-windows-x64-setup
+OutputBaseFilename=ClipX-26.4.2-windows-x64-setup
 SetupIconFile=clipx.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 WizardStyle=modern
@@ -31,6 +31,13 @@ SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequiredOverridesAllowed=dialog
+UsePreviousAppDir=yes
+UsePreviousGroup=yes
+UsePreviousTasks=yes
+UsePreviousPrivileges=yes
+CloseApplications=yes
+CloseApplicationsFilter=*.exe
+RestartApplications=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -52,3 +59,10 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: ShouldRelaunchAfterSilentUpdate
+
+[Code]
+function ShouldRelaunchAfterSilentUpdate(): Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:CLIPX_RELAUNCH|0}') = '1');
+end;

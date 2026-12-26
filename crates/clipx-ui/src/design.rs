@@ -170,6 +170,12 @@ impl AssetSource for Assets {
             ))));
         }
         let embedded: Option<&'static [u8]> = match path {
+            "icons/play-filled.svg" => {
+                Some(include_bytes!("../../../assets/icons/play-filled.svg"))
+            }
+            "icons/star-filled.svg" => {
+                Some(include_bytes!("../../../assets/icons/star-filled.svg"))
+            }
             "icons/platforms/youtube.svg" => Some(include_bytes!(
                 "../../../assets/icons/platforms/youtube.svg"
             )),
@@ -429,7 +435,7 @@ pub fn lerp_palette(a: Palette, b: Palette, t: f32) -> Palette {
 
 impl Palette {
     pub fn for_app(cx: &App) -> Self {
-        if let Some(p) = theme_reveal::current_interpolated_palette(cx) {
+        if let Some(p) = theme_transition::current_interpolated_palette(cx) {
             return p;
         }
         let theme_id = active_theme_id(cx);
@@ -622,6 +628,139 @@ pub fn slot_action_variant(p: Palette, cx: &App) -> gpui_component::button::Butt
         .hover_foreground(p.text)
         .hover(p.action_hover)
         .active(p.action_active)
+}
+
+/// Shared geometry for circular icon-only action buttons in main tab headers
+/// (matching the collapsed Search button exactly: 30x30px outer box, 14px centered icon).
+pub const HEADER_ACTION_SIZE: f32 = 30.;
+pub const HEADER_ACTION_ICON_SIZE: f32 = 14.;
+
+type HeaderClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// Single shared circular icon-only action button for main tab headers (`Search`,
+/// `Filter`, `Clear History`, etc.).
+///
+/// Built directly on `Stateful<Div>` rather than `gpui_component::Button` so internal
+/// `Size::Medium` defaults (`size_8()` / padding) can never inflate button dimensions
+/// relative to the collapsed Search pill. Implements `Selectable` for direct use as a
+/// `Popover::trigger`.
+#[derive(IntoElement)]
+pub struct HeaderActionButton {
+    id: ElementId,
+    glyph: &'static str,
+    selected: bool,
+    open: bool,
+    disabled: bool,
+    palette: Palette,
+    on_click: Option<HeaderClickHandler>,
+}
+
+impl HeaderActionButton {
+    pub fn new(id: impl Into<ElementId>, glyph: &'static str, palette: Palette) -> Self {
+        Self {
+            id: id.into(),
+            glyph,
+            selected: false,
+            open: false,
+            disabled: false,
+            palette,
+            on_click: None,
+        }
+    }
+
+    pub fn active(mut self, active: bool) -> Self {
+        self.selected = active;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl gpui_component::Selectable for HeaderActionButton {
+    fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.selected
+    }
+
+    fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    fn is_open(&self) -> bool {
+        self.open
+    }
+}
+
+impl RenderOnce for HeaderActionButton {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let p = self.palette;
+        let is_active = self.selected || self.open;
+        let (bg, fg, hover_bg, active_bg, border) = if self.disabled {
+            (
+                gpui::transparent_black(),
+                p.text_disabled,
+                gpui::transparent_black(),
+                gpui::transparent_black(),
+                gpui::transparent_black(),
+            )
+        } else if is_active {
+            (
+                p.accent.opacity(0.14),
+                p.accent,
+                p.accent.opacity(0.22),
+                p.accent.opacity(0.28),
+                p.accent.opacity(0.28),
+            )
+        } else {
+            (
+                gpui::transparent_black(),
+                p.text,
+                p.action_hover,
+                p.action_active,
+                gpui::transparent_black(),
+            )
+        };
+        div()
+            .id(self.id)
+            .size(px(HEADER_ACTION_SIZE))
+            .flex_shrink_0()
+            .p_0()
+            .rounded_full()
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(!self.disabled, |d| {
+                d.cursor_pointer()
+                    .hover(move |h| h.bg(hover_bg))
+                    .active(move |h| h.bg(active_bg))
+                    .when_some(self.on_click, |d, handler| d.on_click(handler))
+            })
+            .when(self.disabled, |d| d.opacity(0.5))
+            .child(
+                icon(self.glyph)
+                    .size(px(HEADER_ACTION_ICON_SIZE))
+                    .text_color(fg),
+            )
+    }
 }
 
 /// Plain icon-only ghost button with zero tooltip — wrap with `widgets::with_tooltip`

@@ -4,7 +4,7 @@
 nav-section-library = Biblioteca
 nav-section-tools = Ferramentas
 nav-downloads = Downloads
-nav-completed = Concluídos
+nav-favorites = Favoritos
 nav-history = Histórico
 nav-video = Vídeo
 nav-audio = Áudio
@@ -108,7 +108,7 @@ filter-failed = Com falha
 
 ## Placeholders contextuais de pesquisa
 search-downloads = Pesquisar downloads
-search-completed = Pesquisar concluídos
+search-favorites = Pesquisar favoritos
 search-history = Pesquisar no histórico
 search-terminal = Pesquisar no terminal
 search-converter = Pesquisar conversões
@@ -148,8 +148,8 @@ no-downloads-found = Nenhum download encontrado
 ## Estados vazios
 empty-downloads-title = Nenhum download
 empty-downloads-desc = Seus downloads aparecerão aqui.
-empty-completed-title = Nenhum download concluído
-empty-completed-desc = Os downloads concluídos aparecerão aqui.
+empty-favorites-title = Nenhum favorito ainda
+empty-favorites-desc = Marque um download concluído como favorito para mantê-lo aqui.
 empty-history-title = Nenhum histórico de downloads
 empty-history-desc = Seu histórico de downloads aparecerá aqui.
 empty-playlists-title = Nenhuma playlist baixada
@@ -203,6 +203,10 @@ settings-sub-network = Rede
 settings-sub-behavior = Comportamento dos downloads
 settings-sub-postprocessing = Pós-processamento
 settings-sub-tools = Ferramentas e diagnóstico
+settings-sub-tools-general = Geral
+settings-sub-tools-converter = Conversor
+settings-sub-tools-compressor = Compressor
+settings-sub-tools-diagnostics = Diagnóstico
 settings-sub-terminal = Terminal
 
 ## Configurações — Geral
@@ -252,6 +256,7 @@ pref-meta-date = Exibir data de conclusão
 pref-sb-sidebar = Alternar barra lateral
 pref-sb-status = Estado do aplicativo
 pref-sb-speed = Velocidade de download
+pref-sb-update = Indicador de atualização
 pref-sb-settings = Atalho de configurações
 pref-sb-reset = Restaurar layout da barra de status
 pref-sb-reset-desc = Restaura a disposição padrão da barra de status.
@@ -472,6 +477,8 @@ settings-cat-about = Sobre
 
 pref-auto-retry = Tentar novamente automaticamente
 pref-auto-retry-info = Tenta baixar novamente falhas temporárias de rede com intervalo progressivo (erros permanentes não são repetidos).
+pref-auto-paste-links = Colar links automaticamente
+pref-auto-paste-links-info = Insere automaticamente links de mídia da área de transferência ao abrir Novo download.
 pref-max-auto-retries = Máximo de tentativas automáticas
 pref-max-auto-retries-info = Quantidade máxima de novas tentativas automáticas para cada download que falhar.
 pref-organize-by-type = Organizar downloads por tipo
@@ -554,12 +561,14 @@ playlist-partial-count = { $done }/{ $selected } ({ $total } no total)
 filter-group-type = Tipo de mídia
 filter-group-format = Formato de arquivo
 filter-group-state = Estado
+filter-group-status = Status
 filter-group-platform = Plataforma
 filter-group-resolution = Resolução
 filter-group-sort = Ordenar por
 filter-all-types = Todos os tipos
 filter-all-formats = Todos os formatos
 filter-all-states = Todos os estados
+filter-all-downloads = Todos os downloads
 filter-all-platforms = Todas as plataformas
 filter-all-resolutions = Todas as resoluções
 filter-sort-added = Data de adição
@@ -718,12 +727,18 @@ conv-file-picker-title = Selecionar arquivos de mídia para converter
 ## Configurações — Seção Ferramentas
 settings-tools-converter-enabled = Exibir Conversor
 settings-tools-converter-enabled-desc = Mostrar a aba Conversor de mídia em Ferramentas na barra lateral
+settings-tools-compressor-enabled = Exibir Compressor
+settings-tools-compressor-enabled-desc = Mostrar a aba Compressor de mídia em Ferramentas na barra lateral
+settings-tools-terminal-enabled = Exibir Terminal
+settings-tools-terminal-enabled-desc = Mostrar a aba Terminal em Ferramentas na barra lateral
 settings-tools-output-dir = Pasta padrão de conversões
 settings-tools-output-dir-desc = Pasta de destino usada para mídias convertidas (padrão: Documentos/ClipX/Converted)
+settings-tools-cmp-output-dir = Pasta padrão de compressões
+settings-tools-cmp-output-dir-desc = Pasta de destino usada para mídias comprimidas (padrão: Documentos/ClipX/Compressed)
 settings-tools-accel = Modo padrão de aceleração
-settings-tools-accel-desc = Escolha detecção automática de hardware, forçar hardware ou usar sempre software
-settings-tools-max-concurrent = Máximo de conversões simultâneas
-settings-tools-max-concurrent-desc = Quantidade de conversões FFmpeg executadas ao mesmo tempo
+settings-tools-accel-desc = Compartilhado entre Conversor e Compressor: escolha detecção automática de hardware, forçar hardware ou usar sempre software
+settings-tools-max-concurrent = Máximo de tarefas simultâneas
+settings-tools-max-concurrent-desc = Limite compartilhado de execuções simultâneas do FFmpeg para conversão ou compressão
 
 ## Filtro de origem do Terminal
 terminal-source-all = Todas as origens
@@ -818,20 +833,48 @@ state-deleted = Excluído
 tip-deleted-file = Este arquivo não existe mais no disco.
 state-unavailable = Indisponível
 ctx-remove-from-list = Remover da lista
+ctx-add-favorite = Adicionar aos favoritos
+ctx-remove-favorite = Remover dos favoritos
+tip-favorited = Favorito
 ctx-copy-original-url = Copiar URL original
 
 # Atualização automática
 settings-section-updates = Atualizações
 pref-auto-check-updates = Verificar atualizações automaticamente
-pref-auto-check-updates-info = Consulta periodicamente as releases oficiais do GitHub em segundo plano (a cada 24 horas). Nunca instala sem sua autorização.
+pref-auto-check-updates-info = Verifica novas releases do ClipX em segundo plano.
+pref-auto-download-updates = Baixar atualizações automaticamente
+pref-auto-download-updates-info = Baixa atualizações disponíveis silenciosamente em segundo plano.
+pref-auto-install-updates = Instalar atualizações automaticamente
+pref-auto-install-updates-info = Aplica atualizações preparadas quando o ClipX é fechado.
+pref-release-channel = Canal de lançamento
+pref-release-channel-stable = Estável
 pref-check-app-updates = Verificar atualizações
 pref-check-updates-info = Consultar agora as releases oficiais do ClipX.
 pref-check-updates-btn = Verificar agora
+pref-check-updates-download-btn = Baixar atualização
+pref-check-updates-restart-btn = Reiniciar para atualizar
 pref-check-updates-checking = Verificando…
 pref-check-updates-up-to-date = O ClipX está atualizado.
 pref-current-version = Versão atual
 pref-last-checked = Última verificação
 pref-last-checked-never = Nunca
+
+statusbar-update-checking = Verificando atualizações...
+statusbar-update-downloading = Baixando atualização...
+statusbar-update-downloading-pct = Baixando atualização · { $pct }%
+statusbar-update-verifying = Verificando atualização...
+statusbar-update-ready = Reiniciar para atualizar
+statusbar-update-installing = Instalando atualização...
+statusbar-update-available = Atualização disponível · { $version }
+statusbar-update-failed = Falha na atualização
+statusbar-update-ready-tooltip = Reinicie o ClipX para aplicar { $version }
+statusbar-update-blocked = Conclua { $count } operação(ões) ativa(s) antes de reiniciar para atualizar.
+update-inline-downloading = Baixando { $version } · { $progress } ({ $speed })
+update-inline-verifying = Verificando integridade e proveniência de { $version }…
+update-inline-ready = { $version } foi verificada e está pronta. Será aplicada ao fechar o ClipX.
+update-inline-ready-manual = { $version } foi verificada e está pronta. Reinicie o ClipX para aplicá-la.
+update-inline-available = A versão { $version } está disponível ({ $size }).
+update-inline-bg-check-off = A verificação automática está desativada. Você ainda pode verificar manualmente.
 
 update-dialog-title = Atualização disponível
 update-dialog-current = Versão atual

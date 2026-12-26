@@ -1041,13 +1041,14 @@ dependencies = [
 
 [[package]]
 name = "clipx-app"
-version = "26.4.1"
+version = "26.4.2"
 dependencies = [
  "clipx-compressor",
  "clipx-converter",
  "clipx-core",
  "clipx-downloader",
  "clipx-platform",
+ "clipx-storage",
  "clipx-ui",
  "clipx-updater",
  "tokio",
@@ -1057,7 +1058,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-compressor"
-version = "26.4.1"
+version = "26.4.2"
 dependencies = [
  "async-channel",
  "clipx-core",
@@ -1069,7 +1070,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-converter"
-version = "26.4.1"
+version = "26.4.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1082,7 +1083,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-core"
-version = "26.4.1"
+version = "26.4.2"
 dependencies = [
  "fluent-bundle",
  "serde",
@@ -1092,7 +1093,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-downloader"
-version = "26.4.1"
+version = "26.4.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1113,7 +1114,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-media"
-version = "26.4.1"
+version = "26.4.2"
 dependencies = [
  "anyhow",
  "clipx-core",
@@ -1125,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-native-host"
-version = "26.4.1"
+version = "26.4.2"
 dependencies = [
  "clipx-core",
  "clipx-platform",
@@ -1135,7 +1136,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-platform"
-version = "26.4.1"
+version = "26.4.2"
 dependencies = [
  "arboard",
  "async-channel",
@@ -1155,7 +1156,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-storage"
-version = "26.4.1"
+version = "26.4.2"
 dependencies = [
  "anyhow",
  "clipx-core",
@@ -1166,7 +1167,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-ui"
-version = "26.4.1"
+version = "26.4.2"
 dependencies = [
  "anyhow",
  "ashpd 0.14.3",
@@ -1192,7 +1193,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-updater"
-version = "26.4.1"
+version = "26.4.2"
 dependencies = [
  "anyhow",
  "async-channel",

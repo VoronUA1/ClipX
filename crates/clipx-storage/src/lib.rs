@@ -1,8 +1,110 @@
 pub mod usage;
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use clipx_core::{Job, Settings, State};
-use rusqlite::Connection;
-use std::{fs, path::PathBuf};
+use rusqlite::{Connection, OpenFlags};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+/// Current SQLite schema version stored via `PRAGMA user_version`.
+/// Version 1 matches the v26.2–v26.4.x table layout (`jobs(id, payload, queue_order)`),
+/// keeping rollbacks non-destructive across patch releases.
+pub const DB_SCHEMA_VERSION: u32 = 1;
+
+/// Consistent pre-update backup snapshot of user data (`history.sqlite` + `settings.toml`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateDbBackup {
+    pub dir: PathBuf,
+    pub sqlite_path: PathBuf,
+    pub settings_path: Option<PathBuf>,
+    pub schema_version: u32,
+}
+
+fn sanitize_backup_label(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    if cleaned.is_empty() || cleaned.contains("..") {
+        "previous".to_owned()
+    } else {
+        cleaned
+    }
+}
+
+fn copy_file_atomic(src: &Path, dst: &Path) -> Result<()> {
+    let parent = dst
+        .parent()
+        .context("Backup destination has no parent directory")?;
+    fs::create_dir_all(parent)?;
+    let tmp = parent.join(format!(
+        ".{}.tmp",
+        dst.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    let mut reader = fs::File::open(src).with_context(|| format!("Open {}", src.display()))?;
+    let mut writer = fs::File::create(&tmp).with_context(|| format!("Create {}", tmp.display()))?;
+    std::io::copy(&mut reader, &mut writer)?;
+    writer.flush()?;
+    writer.sync_all()?;
+    drop(writer);
+    fs::rename(&tmp, dst)?;
+    Ok(())
+}
+
+/// Reads `PRAGMA user_version` from a SQLite file without modifying it.
+pub fn read_sqlite_user_version(db_path: &Path) -> Result<u32> {
+    ensure!(db_path.is_file(), "SQLite database does not exist");
+    let conn = Connection::open_with_flags(
+        db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let ver: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    Ok(u32::try_from(ver.max(0)).unwrap_or(0))
+}
+
+/// Checkpoints the WAL and creates an atomic pre-update backup of `history.sqlite`
+/// and `settings.toml` inside `<data_dir>/updates/db-backup-<from_version>/`.
+///
+/// Must be called when no active writer holds locks, or safely after `Store` closes.
+pub fn backup_data_for_update(
+    data_dir: &Path,
+    from_version: &str,
+) -> Result<Option<UpdateDbBackup>> {
+    let db_path = data_dir.join("history.sqlite");
+    if !db_path.is_file() {
+        return Ok(None);
+    }
+    let schema_version = {
+        let conn = Connection::open(&db_path)?;
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        let ver: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        u32::try_from(ver.max(0)).unwrap_or(0)
+    };
+    let label = sanitize_backup_label(from_version);
+    let backup_dir = data_dir.join("updates").join(format!("db-backup-{label}"));
+    fs::create_dir_all(&backup_dir)?;
+    let sqlite_dst = backup_dir.join("history.sqlite");
+    copy_file_atomic(&db_path, &sqlite_dst)?;
+
+    let settings_src = data_dir.join("settings.toml");
+    let settings_path = if settings_src.is_file() {
+        let settings_dst = backup_dir.join("settings.toml");
+        copy_file_atomic(&settings_src, &settings_dst)?;
+        Some(settings_dst)
+    } else {
+        None
+    };
+
+    Ok(Some(UpdateDbBackup {
+        dir: backup_dir,
+        sqlite_path: sqlite_dst,
+        settings_path,
+        schema_version,
+    }))
+}
+
 pub struct Store {
     db: Connection,
     config: PathBuf,
@@ -31,6 +133,10 @@ impl Store {
         )?;
         if !has_order {
             db.execute("ALTER TABLE jobs ADD COLUMN queue_order INTEGER", [])?;
+        }
+        let schema_ver: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if schema_ver == 0 {
+            db.execute_batch(&format!("PRAGMA user_version = {DB_SCHEMA_VERSION};"))?;
         }
         let mut jobs = vec![];
         for row in db
@@ -74,6 +180,12 @@ impl Store {
         self.db.execute("DELETE FROM jobs WHERE id=?1", [id])?;
         Ok(())
     }
+    pub fn db_schema_version(&self) -> Result<u32> {
+        let ver: i64 = self
+            .db
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        Ok(u32::try_from(ver.max(0)).unwrap_or(0))
+    }
     pub fn settings(&self, s: &Settings) -> Result<()> {
         let tmp = self.config.with_extension("tmp");
         fs::write(&tmp, toml::to_string_pretty(s)?)?;
@@ -114,7 +226,9 @@ mod tests {
         assert_eq!(playlist.state, State::Interrupted);
         assert_eq!(jobs[1].state, State::Completed);
         assert!(jobs[1].history_hidden);
+        assert!(!jobs[1].favorite);
         assert_eq!(jobs[2].file, PathBuf::from("library/video.mp4"));
+        assert!(!jobs[2].favorite);
         store.save(&Job {
             name: "New download".into(),
             id: 4,
@@ -174,6 +288,10 @@ mod tests {
         let (store, legacy, _) = Store::open(dir.clone(), "/tmp".into())?;
         assert_eq!(legacy.limit, 4);
         assert!(!legacy.terminal.enabled);
+        assert!(legacy.terminal.show_in_sidebar);
+        assert!(legacy.converter.enabled);
+        assert!(legacy.compressor.enabled);
+        assert!(legacy.compressor.output_dir.as_os_str().is_empty());
         assert!(legacy.sections.general);
         assert!(!legacy.sections.advanced);
         drop(store);
@@ -240,6 +358,76 @@ mod tests {
         assert_eq!(loaded.effective_organize_mode(), OrganizeMode::Disabled);
         drop(store);
         fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn persists_favorites_across_restarts_and_survives_clear_history() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("clipx-fav-persist-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (store, _, _) = Store::open(dir.clone(), dir.join("downloads"))?;
+        let job = Job {
+            id: 42,
+            name: "Favorite Clip".into(),
+            file: dir.join("downloads/favorite.mp4"),
+            state: State::Completed,
+            favorite: true,
+            ..Default::default()
+        };
+        store.save(&job)?;
+        drop(store);
+
+        let (store, _, jobs) = Store::open(dir.clone(), dir.join("downloads"))?;
+        assert_eq!(jobs.len(), 1);
+        assert!(jobs[0].favorite);
+        let mut hidden = jobs[0].clone();
+        hidden.history_hidden = true;
+        store.save(&hidden)?;
+        drop(store);
+
+        let (store, _, reloaded) = Store::open(dir.clone(), dir.join("downloads"))?;
+        assert_eq!(reloaded.len(), 1);
+        assert!(reloaded[0].history_hidden);
+        assert!(reloaded[0].favorite);
+        drop(store);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn tracks_schema_version_and_creates_consistent_update_backup() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("clipx-backup-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let data_dir = dir.clone();
+        let (store, mut s, _) = Store::open(data_dir.clone(), data_dir.join("downloads"))?;
+        assert_eq!(store.db_schema_version()?, DB_SCHEMA_VERSION);
+        s.updates.auto_download = false;
+        s.updates.auto_install = true;
+        store.settings(&s)?;
+        store.save(&Job {
+            id: 7,
+            name: "Keep me".into(),
+            favorite: true,
+            state: State::Completed,
+            ..Default::default()
+        })?;
+        drop(store);
+
+        let backup = backup_data_for_update(&data_dir, "v26.4.2")?.expect("backup must be created");
+        assert_eq!(backup.schema_version, DB_SCHEMA_VERSION);
+        assert_eq!(
+            read_sqlite_user_version(&backup.sqlite_path)?,
+            DB_SCHEMA_VERSION
+        );
+        assert!(backup.settings_path.as_deref().is_some_and(Path::is_file));
+        let backup_settings: Settings =
+            toml::from_str(&fs::read_to_string(backup.settings_path.unwrap())?)?;
+        assert!(!backup_settings.updates.auto_download);
+        assert!(backup_settings.updates.auto_install);
+        // Verify traversal characters are sanitized out of backup folder names.
+        let safe_backup = backup_data_for_update(&data_dir, "../../evil")?.expect("backup created");
+        assert!(safe_backup.dir.starts_with(data_dir.join("updates")));
+        let _ = fs::remove_dir_all(&dir);
         Ok(())
     }
 }

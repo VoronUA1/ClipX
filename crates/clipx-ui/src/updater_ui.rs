@@ -1,8 +1,8 @@
-//! Internal GPUI Update Dialog, Settings state bridge, and native notification dispatch.
+//! Silent updater UI bridge: event dispatch, Status Bar indicator,
+//! exit-time / restart apply coordination, and debug-only preview overlay.
 use crate::{
     AppController, Dismiss, Screen,
-    design::{BODY, Palette, SECONDARY, col, icon, row},
-    dispatch_native_notification,
+    design::{BODY, Palette, SECONDARY, col, icon, mono_font, row},
     library::{format_bytes, format_timestamp},
 };
 use clipx_core::i18n;
@@ -14,15 +14,17 @@ use gpui_component::button::{Button, ButtonVariants};
 use std::time::Duration;
 
 /// Handles events emitted by the background `clipx-updater` worker on the GPUI main thread.
+///
+/// Intentionally never opens automatic modal dialogs, never opens external browsers,
+/// and never interrupts active user workflows.
 pub(crate) fn dispatch_updater_event(ev: UpdaterEvent, cx: &mut App) {
     match ev {
         UpdaterEvent::CheckCompleted {
             checked_at,
             etag,
             new_update,
-            manual,
+            ..
         } => {
-            let mut should_notify_native = None;
             let prefs_to_save;
             {
                 let c = cx.global_mut::<AppController>();
@@ -32,14 +34,6 @@ pub(crate) fn dispatch_updater_event(ev: UpdaterEvent, cx: &mut App) {
                 }
                 if let Some(ref meta) = new_update {
                     c.last_update_meta = Some(meta.clone());
-                    let tag = meta.tag_name.clone();
-                    if !manual && c.prefs.updates.last_notified_version.as_deref() != Some(&tag) {
-                        c.prefs.updates.last_notified_version = Some(tag.clone());
-                        should_notify_native = Some(tag);
-                    }
-                    if manual {
-                        c.update_dialog_open = true;
-                    }
                 }
                 prefs_to_save = c.prefs.clone();
                 if let Some(screen) = c.screen.clone() {
@@ -52,34 +46,9 @@ pub(crate) fn dispatch_updater_event(ev: UpdaterEvent, cx: &mut App) {
             }
             let tx = cx.global::<AppController>().tx.clone();
             let _ = tx.try_send(clipx_downloader::Request::Settings(Box::new(prefs_to_save)));
-            if let Some(version) = should_notify_native {
-                let prefs = cx.global::<AppController>().prefs.clone();
-                let focused = is_main_focused(cx);
-                dispatch_native_notification(
-                    &prefs,
-                    focused,
-                    false,
-                    "update",
-                    i18n::t("update-notif-available-title"),
-                    i18n::t_args(
-                        "update-notif-available-body",
-                        &[("version", version.into())],
-                    ),
-                    None,
-                    None,
-                );
-            }
-            if manual && new_update.is_some() {
-                crate::show_or_open_window(cx);
-            }
+            notify_all_views(cx);
         }
         UpdaterEvent::StateChanged(state) => {
-            let ready_ver = match &state {
-                UpdateState::ReadyToInstall { meta, .. } => Some(meta.tag_name.clone()),
-                _ => None,
-            };
-            let is_open_trigger = matches!(&state, UpdateState::UpdateAvailable(_))
-                && cx.global::<AppController>().update_dialog_open;
             {
                 let c = cx.global_mut::<AppController>();
                 if let UpdateState::UpdateAvailable(ref m)
@@ -90,51 +59,11 @@ pub(crate) fn dispatch_updater_event(ev: UpdaterEvent, cx: &mut App) {
                 {
                     c.last_update_meta = Some(m.clone());
                 }
-                c.update_state = state.clone();
-                if is_open_trigger {
-                    c.update_dialog_open = true;
-                }
+                c.update_state = state;
             }
-            if let Some(version) = ready_ver {
-                let prefs = cx.global::<AppController>().prefs.clone();
-                let focused = is_main_focused(cx);
-                dispatch_native_notification(
-                    &prefs,
-                    focused,
-                    false,
-                    "update",
-                    i18n::t("update-notif-ready-title"),
-                    i18n::t_args("update-notif-ready-body", &[("version", version.into())]),
-                    None,
-                    None,
-                );
-            }
-            notify_all_views(cx);
-        }
-        UpdaterEvent::InstallLaunched => {
-            // Persist current preferences before exiting so the new version sees them intact.
-            let prefs = cx.global::<AppController>().prefs.clone();
-            let tx = cx.global::<AppController>().tx.clone();
-            let _ = tx.try_send(clipx_downloader::Request::Settings(Box::new(prefs)));
-            cx.quit();
-        }
-        UpdaterEvent::InstallFailed(message) => {
-            let c = cx.global_mut::<AppController>();
-            c.update_state = UpdateState::Failed {
-                message,
-                manual: true,
-            };
-            c.update_dialog_open = true;
             notify_all_views(cx);
         }
     }
-}
-
-fn is_main_focused(cx: &App) -> bool {
-    let Some(handle) = cx.try_global::<AppController>().and_then(|c| c.window) else {
-        return false;
-    };
-    cx.active_window().is_some_and(|aw| aw == handle.into())
 }
 
 fn notify_all_views(cx: &mut App) {
@@ -148,10 +77,93 @@ fn notify_all_views(cx: &mut App) {
     }
 }
 
-pub(crate) fn open_update_dialog(cx: &mut App) {
-    cx.global_mut::<AppController>().update_dialog_open = true;
-    crate::show_or_open_window(cx);
+/// Counts active downloads, conversions, and compressions across the running app.
+pub(crate) fn total_active_operations(cx: &App) -> usize {
+    let Some(c) = cx.try_global::<AppController>() else {
+        return 0;
+    };
+    let dl = c.jobs.iter().filter(|j| j.state.running()).count();
+    let tool_ops = c
+        .screen
+        .as_ref()
+        .and_then(|s| s.upgrade())
+        .map(|screen| {
+            let s = screen.read(cx);
+            let conv = s
+                .converter
+                .jobs
+                .iter()
+                .filter(|j| j.state.is_active())
+                .count();
+            let cmp = s
+                .compressor
+                .jobs
+                .iter()
+                .filter(|j| j.state.is_active())
+                .count();
+            conv + cmp
+        })
+        .unwrap_or(0);
+    dl + tool_ops
+}
+
+/// Configures whether `clipx-app` should silently apply a prepared update upon exit.
+///
+/// Only arms silent exit installation when `allow_apply` is true, `auto_install` is
+/// enabled, an update is verified and staged, and zero operations are active.
+pub(crate) fn sync_exit_update_policy(cx: &mut App, allow_apply: bool) {
+    let active = total_active_operations(cx);
+    let c = cx.global::<AppController>();
+    let should_apply = allow_apply
+        && c.prefs.updates.auto_install
+        && matches!(c.update_state, UpdateState::ReadyToInstall { .. })
+        && active == 0;
+    if should_apply {
+        c.updater.schedule_apply_on_exit(false);
+    } else {
+        c.updater.clear_apply_on_exit();
+    }
+}
+
+/// Handles clicking `Restart to update` from the Status Bar or Settings → About → Updates.
+///
+/// Blocks restart cleanly and shows a discreet notice if any download, conversion, or
+/// compression is currently active.
+pub(crate) fn request_restart_to_update(cx: &mut App) {
+    let active = total_active_operations(cx);
+    if active > 0 {
+        let msg = i18n::t_args("statusbar-update-blocked", &[("count", active.into())]);
+        let win = cx.global::<AppController>().window;
+        let screen = cx.global::<AppController>().screen.clone();
+        if let (Some(win), Some(screen)) = (win, screen) {
+            let _ = win.update(cx, |_, w, cx| {
+                let _ = screen.update(cx, |s, cx| {
+                    s.show_notice(msg.clone(), w, cx);
+                    cx.notify();
+                });
+            });
+        }
+        return;
+    }
+
+    let (prefs, tx, updater, meta) = {
+        let c = cx.global::<AppController>();
+        let meta = match &c.update_state {
+            UpdateState::ReadyToInstall { meta, .. } => Some(meta.clone()),
+            _ => None,
+        };
+        (c.prefs.clone(), c.tx.clone(), c.updater.clone(), meta)
+    };
+    let Some(meta) = meta else {
+        return;
+    };
+    if !updater.schedule_apply_on_exit(true) {
+        return;
+    }
+    let _ = tx.try_send(clipx_downloader::Request::Settings(Box::new(prefs)));
+    cx.global_mut::<AppController>().update_state = UpdateState::Installing { meta };
     notify_all_views(cx);
+    cx.quit();
 }
 
 pub(crate) fn close_update_dialog(cx: &mut App) {
@@ -164,8 +176,8 @@ pub(crate) fn close_update_dialog(cx: &mut App) {
     notify_all_views(cx);
 }
 
-// TEMPORARY: Remove before v26.4 release.
-// Opens the real update dialog with simulated data (debug builds only).
+// TEMPORARY: Remove before release.
+// Opens the update dialog preview with simulated data (debug builds only).
 // Never contacts GitHub, downloads files, launches installers, or modifies real updater state.
 #[cfg(debug_assertions)]
 pub(crate) fn open_update_preview(cx: &mut App) {
@@ -198,14 +210,169 @@ fn simulated_preview_meta(installed: clipx_updater::ClipxVersion) -> ReleaseMeta
 }
 
 /// Formats a safe release page URL or falls back to the official releases index.
-fn safe_release_url(meta: Option<&ReleaseMetadata>) -> String {
+pub(crate) fn safe_release_url(meta: Option<&ReleaseMetadata>) -> String {
     let source = clipx_updater::ReleaseSource::official();
     meta.and_then(|m| source.validate_release_page_url(&m.html_url).ok())
         .unwrap_or_else(|| OFFICIAL_RELEASES_URL.to_owned())
 }
 
-fn open_external_url(url: String) {
+pub(crate) fn open_external_url(url: String) {
     clipx_platform::open_url(url);
+}
+
+fn status_spinner(id: &'static str, color: Hsla, reduce: bool) -> AnyElement {
+    let el = icon("loader-circle").size(px(13.)).text_color(color);
+    if reduce {
+        el.into_any_element()
+    } else {
+        el.with_animation(
+            id,
+            Animation::new(Duration::from_millis(900)).repeat(),
+            |i, t| i.rotate(Radians(t * std::f32::consts::TAU)),
+        )
+        .into_any_element()
+    }
+}
+
+/// Builds the discreet status-bar update indicator, returning `None` when idle or up to date.
+pub(crate) fn status_bar_update_indicator(
+    p: Palette,
+    reduce: bool,
+    cx: &App,
+) -> Option<AnyElement> {
+    let c = cx.try_global::<AppController>()?;
+    let mono = mono_font(cx);
+
+    let (glyph, label, color, tooltip_text, action_kind): (
+        AnyElement,
+        String,
+        Hsla,
+        Option<String>,
+        u8,
+    ) = match &c.update_state {
+        UpdateState::Idle | UpdateState::UpToDate { .. } | UpdateState::Cancelled => return None,
+        UpdateState::Checking { .. } => (
+            status_spinner("sb-upd-check-spin", p.accent, reduce),
+            i18n::t("statusbar-update-checking"),
+            p.accent,
+            None,
+            0,
+        ),
+        UpdateState::Downloading {
+            downloaded, total, ..
+        } => {
+            let text = match total.filter(|&t| t > 0) {
+                Some(t) => {
+                    let pct = ((*downloaded as f64 / t as f64) * 100.0).clamp(0.0, 100.0) as u32;
+                    i18n::t_args(
+                        "statusbar-update-downloading-pct",
+                        &[("pct", pct.to_string().into())],
+                    )
+                }
+                None => i18n::t("statusbar-update-downloading"),
+            };
+            (
+                status_spinner("sb-upd-dl-spin", p.accent, reduce),
+                text,
+                p.accent,
+                None,
+                1,
+            )
+        }
+        UpdateState::Verifying { .. } => (
+            status_spinner("sb-upd-verify-spin", p.accent, reduce),
+            i18n::t("statusbar-update-verifying"),
+            p.accent,
+            None,
+            1,
+        ),
+        UpdateState::ReadyToInstall { meta, .. } => (
+            icon("refresh-cw")
+                .size(px(13.))
+                .text_color(p.accent)
+                .into_any_element(),
+            i18n::t("statusbar-update-ready"),
+            p.accent,
+            Some(i18n::t_args(
+                "statusbar-update-ready-tooltip",
+                &[("version", meta.tag_name.clone().into())],
+            )),
+            2,
+        ),
+        UpdateState::Installing { .. } => (
+            status_spinner("sb-upd-install-spin", p.accent, reduce),
+            i18n::t("statusbar-update-installing"),
+            p.accent,
+            None,
+            0,
+        ),
+        UpdateState::UpdateAvailable(meta) => (
+            icon("download")
+                .size(px(13.))
+                .text_color(p.accent)
+                .into_any_element(),
+            i18n::t_args(
+                "statusbar-update-available",
+                &[("version", meta.tag_name.clone().into())],
+            ),
+            p.accent,
+            None,
+            1,
+        ),
+        UpdateState::Failed {
+            message,
+            manual: true,
+        } => {
+            let tip = if message == "rate-limit" {
+                i18n::t("update-dialog-rate-limit")
+            } else {
+                message.clone()
+            };
+            (
+                icon("circle-alert")
+                    .size(px(13.))
+                    .text_color(p.bad)
+                    .into_any_element(),
+                i18n::t("statusbar-update-failed"),
+                p.bad,
+                Some(tip),
+                1,
+            )
+        }
+        UpdateState::Failed { manual: false, .. } => return None,
+    };
+
+    let base = row()
+        .id("sb-update-indicator")
+        .h(px(22.))
+        .px(px(6.))
+        .gap(px(5.))
+        .items_center()
+        .rounded(px(5.))
+        .font_family(mono)
+        .text_size(px(11.5))
+        .text_color(color)
+        .when(action_kind > 0, |r| {
+            r.cursor_pointer()
+                .hover(|h| h.bg(p.action_hover))
+                .active(|h| h.bg(p.action_active))
+                .on_click(move |_, _, cx| match action_kind {
+                    2 => request_restart_to_update(cx),
+                    _ => crate::settings_window::open_settings_at(
+                        crate::settings_window::SettingsCategory::AboutUpdatesSub,
+                        cx,
+                    ),
+                })
+        })
+        .child(glyph)
+        .child(label);
+
+    let el = if let Some(tip) = tooltip_text {
+        crate::widgets::with_tooltip("tip-sb-update", tip, base).into_any_element()
+    } else {
+        base.into_any_element()
+    };
+    Some(el)
 }
 
 impl Screen {
@@ -224,8 +391,7 @@ impl Screen {
             .iter()
             .filter(|j| j.state.is_active())
             .count();
-        let inspecting = usize::from(self.loading);
-        downloads + conversions + compressions + inspecting
+        downloads + conversions + compressions
     }
 
     pub(crate) fn update_dialog_overlay(
@@ -261,9 +427,7 @@ impl Screen {
         };
         let install_mode = controller.updater.install_mode.clone();
         let can_auto_install = is_preview || install_mode.can_auto_install();
-        let active_ops = self.active_operations_count();
 
-        let is_installing = matches!(state, UpdateState::Installing { .. });
         let close_btn = div()
             .id("update-dialog-x")
             .size(px(24.))
@@ -273,13 +437,10 @@ impl Screen {
             .items_center()
             .justify_center()
             .text_color(p.dim)
-            .when(!is_installing, |d| {
-                d.cursor_pointer()
-                    .hover(|h| h.bg(p.action_hover).text_color(p.text))
-                    .active(|h| h.bg(p.action_active).text_color(p.text))
-                    .on_click(|_, _, cx| close_update_dialog(cx))
-            })
-            .when(is_installing, |d| d.opacity(0.4))
+            .cursor_pointer()
+            .hover(|h| h.bg(p.action_hover).text_color(p.text))
+            .active(|h| h.bg(p.action_active).text_color(p.text))
+            .on_click(|_, _, cx| close_update_dialog(cx))
             .child(icon("x").size(px(13.)));
 
         let subtitle = match &meta_opt {
@@ -291,16 +452,6 @@ impl Screen {
                 "update-dialog-subtitle",
                 &[("version", installed_ver.clone().into())],
             ),
-        };
-        let hero_title = match &state {
-            UpdateState::UpdateAvailable(_) => i18n::t("update-dialog-title"),
-            UpdateState::Downloading { .. } => i18n::t("update-dialog-downloading"),
-            UpdateState::Verifying { .. } => i18n::t("update-dialog-verifying"),
-            UpdateState::ReadyToInstall { .. } => i18n::t("update-dialog-ready"),
-            UpdateState::Installing { .. } => i18n::t("update-dialog-installing"),
-            UpdateState::Cancelled => i18n::t("update-dialog-cancelled"),
-            UpdateState::Failed { .. } => i18n::t("update-dialog-failed"),
-            _ => i18n::t("update-dialog-title"),
         };
 
         let hero = col()
@@ -338,7 +489,7 @@ impl Screen {
                     .font_weight(FontWeight::BOLD)
                     .text_color(p.text)
                     .text_center()
-                    .child(hero_title),
+                    .child(i18n::t("update-dialog-title")),
             )
             .when(meta_opt.is_some(), |c| {
                 c.child(
@@ -347,17 +498,6 @@ impl Screen {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.accent)
                         .child(subtitle),
-                )
-            })
-            .when(matches!(state, UpdateState::UpdateAvailable(_)), |c| {
-                c.child(
-                    div()
-                        .font_family(crate::design::secondary_font(cx))
-                        .text_size(px(12.5))
-                        .text_color(p.dim)
-                        .text_center()
-                        .whitespace_normal()
-                        .child(i18n::t("update-dialog-ready-desc")),
                 )
             });
 
@@ -386,41 +526,40 @@ impl Screen {
 
         let release_url = safe_release_url(meta_opt.as_ref());
 
-        let kv_row = |label: String, value: String, accent: bool, top_border: bool| {
-            row()
-                .w_full()
-                .px_4()
-                .py(px(10.))
-                .justify_between()
-                .items_center()
-                .text_size(px(SECONDARY))
-                .when(top_border, |r| {
-                    r.border_t_1().border_color(p.line.opacity(0.45))
-                })
-                .child(
-                    div()
-                        .font_family(crate::design::secondary_font(cx))
-                        .text_color(p.dim)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_color(if accent { p.accent } else { p.text })
-                        .font_weight(if accent {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
-                        .child(value),
-                )
-        };
-
         if let Some(ref meta) = meta_opt {
             let size_label = meta
                 .asset
                 .size
                 .map(format_bytes)
                 .unwrap_or_else(|| i18n::t("update-dialog-size-unknown"));
+            let kv_row = |label: String, value: String, accent: bool, top_border: bool| {
+                row()
+                    .w_full()
+                    .px_4()
+                    .py(px(10.))
+                    .justify_between()
+                    .items_center()
+                    .text_size(px(SECONDARY))
+                    .when(top_border, |r| {
+                        r.border_t_1().border_color(p.line.opacity(0.45))
+                    })
+                    .child(
+                        div()
+                            .font_family(crate::design::secondary_font(cx))
+                            .text_color(p.dim)
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_color(if accent { p.accent } else { p.text })
+                            .font_weight(if accent {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .child(value),
+                    )
+            };
             card = card.child(
                 col()
                     .w_full()
@@ -431,7 +570,7 @@ impl Screen {
                     .overflow_hidden()
                     .child(kv_row(
                         i18n::t("update-dialog-current"),
-                        installed_ver.clone(),
+                        installed_ver,
                         false,
                         false,
                     ))
@@ -450,328 +589,79 @@ impl Screen {
             );
         }
 
-        let notes_url = release_url.clone();
-        let notes_link = row().w_full().justify_center().child(
-            row()
-                .id("update-view-notes")
-                .gap(px(5.))
-                .items_center()
-                .px(px(8.))
-                .py(px(4.))
-                .rounded(px(6.))
-                .text_size(px(SECONDARY))
-                .text_color(p.accent)
-                .cursor_pointer()
-                .hover(|s| s.bg(p.hover))
-                .on_click(move |_, _, _| {
-                    if !is_preview {
-                        open_external_url(notes_url.clone());
-                    }
-                })
-                .child(i18n::t("update-dialog-view-notes"))
-                .child(icon("external-link").size(px(12.)).text_color(p.accent)),
-        );
-
-        match state {
-            UpdateState::UpdateAvailable(meta) => {
-                card = card.child(notes_link);
-                if !can_auto_install {
-                    let msg = match install_mode {
-                        InstallMode::LinuxAppImage {
-                            writable: false, ..
-                        } => i18n::t("update-dialog-not-writable"),
-                        _ => i18n::t("update-dialog-dev-build"),
-                    };
-                    card = card.child(
-                        div()
-                            .w_full()
-                            .p(px(10.))
-                            .rounded(px(8.))
-                            .bg(p.warn.opacity(0.12))
-                            .border_1()
-                            .border_color(p.warn.opacity(0.35))
-                            .text_size(px(11.5))
-                            .text_color(p.text)
-                            .whitespace_normal()
-                            .child(msg),
-                    );
-                    let open_url = release_url.clone();
-                    card = card.child(
-                        row()
-                            .w_full()
-                            .justify_end()
-                            .gap(px(8.))
-                            .pt_1()
-                            .child(
-                                Button::new("update-later")
-                                    .ghost()
-                                    .h(px(34.))
-                                    .rounded(px(7.))
-                                    .label(i18n::t("update-dialog-later"))
-                                    .on_click(|_, _, cx| close_update_dialog(cx)),
-                            )
-                            .child(
-                                Button::new("update-open-release")
-                                    .primary()
-                                    .h(px(34.))
-                                    .rounded(px(7.))
-                                    .label(i18n::t("update-dialog-open-release"))
-                                    .on_click(move |_, _, cx| {
-                                        open_external_url(open_url.clone());
-                                        close_update_dialog(cx);
-                                    }),
-                            ),
-                    );
-                } else {
-                    card = card.child(
-                        row()
-                            .w_full()
-                            .justify_end()
-                            .gap(px(8.))
-                            .pt_1()
-                            .child(
-                                Button::new("update-later")
-                                    .ghost()
-                                    .h(px(34.))
-                                    .rounded(px(7.))
-                                    .label(i18n::t("update-dialog-later"))
-                                    .on_click(|_, _, cx| close_update_dialog(cx)),
-                            )
-                            .child(
-                                Button::new("update-download-install")
-                                    .primary()
-                                    .h(px(34.))
-                                    .rounded(px(7.))
-                                    .label(i18n::t("update-dialog-download-install"))
-                                    .on_click(move |_, _, cx| {
-                                        if is_preview {
-                                            close_update_dialog(cx);
-                                            return;
-                                        }
-                                        let upd = cx.global::<AppController>().updater.clone();
-                                        upd.start_download(meta.clone());
-                                    }),
-                            ),
-                    );
-                }
-            }
-            UpdateState::Downloading {
-                downloaded,
-                total,
-                speed_bps,
-                ..
-            } => {
-                let frac = total
-                    .filter(|&t| t > 0)
-                    .map(|t| (downloaded as f64 / t as f64).clamp(0.0, 1.0) as f32);
-                let transfer_text = match total {
-                    Some(t) => format!("{} / {}", format_bytes(downloaded), format_bytes(t)),
-                    None => format_bytes(downloaded),
+        if let UpdateState::UpdateAvailable(meta) = state {
+            if !can_auto_install {
+                let msg = match install_mode {
+                    InstallMode::LinuxAppImage {
+                        writable: false, ..
+                    } => i18n::t("update-dialog-not-writable"),
+                    _ => i18n::t("update-dialog-dev-build"),
                 };
-                let speed_text = format!("{}/s", format_bytes(speed_bps));
-                card = card
-                    .child(
-                        col()
-                            .w_full()
-                            .gap(px(8.))
-                            .child(crate::design::clipx_progress_bar(
-                                "update-dl-bar",
-                                frac,
-                                p,
-                                reduce,
-                            ))
-                            .child(
-                                row()
-                                    .w_full()
-                                    .justify_between()
-                                    .text_size(px(11.5))
-                                    .text_color(p.dim)
-                                    .child(transfer_text)
-                                    .child(speed_text),
-                            ),
-                    )
-                    .child(
-                        row().w_full().justify_end().child(
-                            Button::new("update-cancel-dl")
-                                .outline()
-                                .h(px(34.))
-                                .rounded(px(7.))
-                                .label(i18n::t("update-dialog-cancel"))
-                                .on_click(|_, _, cx| {
-                                    cx.global::<AppController>().updater.cancel_download();
-                                }),
-                        ),
-                    );
-            }
-            UpdateState::Verifying { .. } => {
-                card = card.child(col().w_full().gap(px(8.)).child(
-                    crate::design::clipx_progress_bar("update-verify-bar", None, p, reduce),
-                ));
-            }
-            UpdateState::ReadyToInstall {
-                meta, staged_path, ..
-            } => {
-                if active_ops > 0 {
-                    card = card.child(
-                        col()
-                            .w_full()
-                            .gap(px(4.))
-                            .p(px(12.))
-                            .rounded(px(8.))
-                            .bg(p.warn.opacity(0.12))
-                            .border_1()
-                            .border_color(p.warn.opacity(0.35))
-                            .child(
-                                div()
-                                    .text_size(px(SECONDARY))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(p.warn)
-                                    .child(i18n::t("update-dialog-active-ops-title")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .text_color(p.text)
-                                    .whitespace_normal()
-                                    .child(i18n::t_args(
-                                        "update-dialog-active-ops-desc",
-                                        &[("count", active_ops.into())],
-                                    )),
-                            ),
-                    );
-                }
-                card = card.child(notes_link).child(
-                    row()
+                card = card.child(
+                    div()
                         .w_full()
-                        .justify_end()
-                        .gap(px(8.))
-                        .pt_1()
-                        .child(
-                            Button::new("update-defer-install")
-                                .ghost()
-                                .h(px(34.))
-                                .rounded(px(7.))
-                                .label(i18n::t("update-dialog-defer"))
-                                .on_click(|_, _, cx| close_update_dialog(cx)),
-                        )
-                        .child(
-                            Button::new("update-install-now")
-                                .primary()
-                                .h(px(34.))
-                                .rounded(px(7.))
-                                .label(i18n::t("update-dialog-install-now"))
-                                .on_click(move |_, _, cx| {
-                                    cx.global::<AppController>()
-                                        .updater
-                                        .install_ready(meta.clone(), staged_path.clone());
-                                }),
-                        ),
+                        .p(px(10.))
+                        .rounded(px(8.))
+                        .bg(p.warn.opacity(0.12))
+                        .border_1()
+                        .border_color(p.warn.opacity(0.35))
+                        .text_size(px(11.5))
+                        .text_color(p.text)
+                        .whitespace_normal()
+                        .child(msg),
                 );
             }
-            UpdateState::Installing { .. } => {
-                card = card.child(crate::design::clipx_progress_bar(
-                    "update-install-bar",
-                    None,
-                    p,
-                    reduce,
-                ));
-            }
-            UpdateState::Cancelled => {
-                card = card.child(
-                    row().w_full().justify_end().child(
-                        Button::new("update-close-cancel")
-                            .outline()
+            let open_url = release_url;
+            card = card.child(
+                row()
+                    .w_full()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(
+                        Button::new("update-preview-close")
+                            .ghost()
                             .h(px(34.))
                             .rounded(px(7.))
                             .label(i18n::t("update-dialog-close"))
                             .on_click(|_, _, cx| close_update_dialog(cx)),
-                    ),
-                );
-            }
-            UpdateState::Failed { message, .. } => {
-                let friendly = if message == "rate-limit" {
-                    i18n::t("update-dialog-rate-limit")
-                } else {
-                    message
-                };
-                let open_url = release_url.clone();
-                card = card
-                    .child(
-                        row()
-                            .w_full()
-                            .gap(px(8.))
-                            .items_start()
-                            .p(px(12.))
-                            .rounded(px(8.))
-                            .bg(p.bad.opacity(0.10))
-                            .border_1()
-                            .border_color(p.bad.opacity(0.32))
-                            .child(
-                                icon("circle-alert")
-                                    .size(px(15.))
-                                    .mt(px(1.))
-                                    .text_color(p.bad)
-                                    .flex_shrink_0(),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(12.))
-                                    .text_color(p.text)
-                                    .whitespace_normal()
-                                    .child(friendly),
-                            ),
                     )
                     .child(
-                        row()
-                            .w_full()
-                            .justify_end()
-                            .gap(px(8.))
-                            .child(
-                                Button::new("update-fail-open")
-                                    .ghost()
-                                    .h(px(34.))
-                                    .rounded(px(7.))
-                                    .label(i18n::t("update-dialog-open-release"))
-                                    .on_click(move |_, _, _| open_external_url(open_url.clone())),
-                            )
-                            .when_some(meta_opt.clone(), |r, meta| {
-                                r.child(
-                                    Button::new("update-retry")
-                                        .outline()
-                                        .h(px(34.))
-                                        .rounded(px(7.))
-                                        .label(i18n::t("update-dialog-retry"))
-                                        .on_click(move |_, _, cx| {
-                                            cx.global::<AppController>()
-                                                .updater
-                                                .start_download(meta.clone());
-                                        }),
-                                )
-                            })
-                            .child(
-                                Button::new("update-close-fail")
-                                    .primary()
-                                    .h(px(34.))
-                                    .rounded(px(7.))
-                                    .label(i18n::t("update-dialog-close"))
-                                    .on_click(|_, _, cx| close_update_dialog(cx)),
-                            ),
-                    );
-            }
-            UpdateState::Idle | UpdateState::Checking { .. } | UpdateState::UpToDate { .. } => {
-                card = card.child(
-                    row().w_full().justify_end().child(
-                        Button::new("update-close-idle")
+                        Button::new("update-preview-action")
                             .primary()
                             .h(px(34.))
                             .rounded(px(7.))
-                            .label(i18n::t("update-dialog-close"))
-                            .on_click(|_, _, cx| close_update_dialog(cx)),
+                            .label(if can_auto_install {
+                                i18n::t("pref-check-updates-download-btn")
+                            } else {
+                                i18n::t("update-dialog-open-release")
+                            })
+                            .on_click(move |_, _, cx| {
+                                if is_preview {
+                                    close_update_dialog(cx);
+                                    return;
+                                }
+                                if can_auto_install {
+                                    cx.global::<AppController>()
+                                        .updater
+                                        .start_download(meta.clone());
+                                } else {
+                                    open_external_url(open_url.clone());
+                                }
+                                close_update_dialog(cx);
+                            }),
                     ),
-                );
-            }
+            );
+        } else {
+            card = card.child(
+                row().w_full().justify_end().child(
+                    Button::new("update-close-idle")
+                        .primary()
+                        .h(px(34.))
+                        .rounded(px(7.))
+                        .label(i18n::t("update-dialog-close"))
+                        .on_click(|_, _, cx| close_update_dialog(cx)),
+                ),
+            );
         }
 
         let card_el = if !reduce {
@@ -792,21 +682,7 @@ impl Screen {
             .size_full()
             .occlude()
             .key_context("ClipXUpdateModal")
-            .on_action(cx.listener(|_, _: &Dismiss, _, cx| {
-                let is_installing = cx.try_global::<AppController>().is_some_and(|c| {
-                    #[cfg(debug_assertions)]
-                    if c.update_preview_open {
-                        return false;
-                    }
-                    matches!(
-                        c.update_state,
-                        clipx_updater::UpdateState::Installing { .. }
-                    )
-                });
-                if !is_installing {
-                    close_update_dialog(cx);
-                }
-            }))
+            .on_action(cx.listener(|_, _: &Dismiss, _, cx| close_update_dialog(cx)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -827,7 +703,7 @@ impl Screen {
     }
 }
 
-/// Formats `Settings → General → Updates` last-checked timestamp cleanly.
+/// Formats `Settings → About → Updates` last-checked timestamp cleanly.
 pub(crate) fn format_last_checked(ts: Option<i64>) -> String {
     match ts {
         Some(secs) if secs > 0 => format_timestamp(secs),

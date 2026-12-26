@@ -111,6 +111,7 @@ pub enum Request {
     ClearCompleted,
     ClearHistory,
     RemoveFromHistory(i64),
+    SetFavorite(i64, bool),
     Remove(i64),
     RemoveMissing(i64),
     RemoveQueued(i64),
@@ -1054,6 +1055,15 @@ impl Worker {
                 {
                     job.history_hidden = true;
                     self.publish(id);
+                }
+            }
+            Request::SetFavorite(id, fav) => {
+                if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
+                    let next = fav && job.state == State::Completed && !job.missing();
+                    if job.favorite != next || (!fav && job.favorite) {
+                        job.favorite = if fav { next } else { false };
+                        self.publish(id);
+                    }
                 }
             }
             Request::Pause(id)

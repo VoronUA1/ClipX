@@ -3,6 +3,14 @@
     windows_subsystem = "windows"
 )]
 
+use clipx_updater::{
+    ClipxVersion, InstallMode, StartupUpdateNotice, StartupUpdateOutcome, UpdateDbSnapshot,
+    UpdaterStartConfig,
+    install::{
+        apply_prepared_update_in, confirm_pending_update_in, inspect_pending_on_startup_in,
+        rollback_pending_update_in, update_temp_dir,
+    },
+};
 use std::io::{self, Write};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -57,40 +65,110 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
     if let Ok(wait_ms) = std::env::var("CLIPX_AFTER_UPDATE") {
         // Brief grace wait so the previous instance flushes SQLite and releases IPC before relaunch.
-        let ms = wait_ms.parse::<u64>().unwrap_or(500).min(5_000);
+        let ms = wait_ms.parse::<u64>().unwrap_or(400).min(5_000);
         std::thread::sleep(std::time::Duration::from_millis(ms));
     }
+
+    let data_dir = clipx_platform::directories().0;
+    let installed_version = ClipxVersion::parse_stable(clipx_core::APP_VERSION_SEMVER)
+        .unwrap_or(ClipxVersion::new(0, 0, 0));
+    let install_mode = InstallMode::detect();
+    let updates_dir = update_temp_dir().unwrap_or_else(|_| data_dir.join("updates"));
+
+    // Inspect any pending update before touching SQLite or opening the UI.
+    let mut pending_to_confirm = None;
+    let mut startup_notice: Option<StartupUpdateNotice> = None;
+    match inspect_pending_on_startup_in(
+        &updates_dir,
+        installed_version,
+        &data_dir,
+        clipx_storage::read_sqlite_user_version,
+    ) {
+        StartupUpdateOutcome::AwaitingConfirmation { record, .. } => {
+            pending_to_confirm = Some(record);
+        }
+        StartupUpdateOutcome::RolledBack {
+            target_version,
+            reason,
+            db_restored,
+            ..
+        } => {
+            eprintln!(
+                "ClipX updater: rolled back {target_version} (db_restored={db_restored}): {reason}"
+            );
+            startup_notice = Some(StartupUpdateNotice {
+                message: if db_restored {
+                    format!("{target_version}: {reason} (database snapshot restored)")
+                } else {
+                    format!("{target_version}: {reason}")
+                },
+            });
+        }
+        StartupUpdateOutcome::Failed {
+            target_version,
+            reason,
+        } => {
+            eprintln!(
+                "ClipX updater: previous update to {target_version} did not complete: {reason}"
+            );
+            startup_notice = Some(StartupUpdateNotice {
+                message: format!("{target_version}: {reason}"),
+            });
+        }
+        StartupUpdateOutcome::None => {}
+    }
+
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?;
-    let Some(session) = clipx_downloader::start(&rt).map_err(|e| e.to_string())? else {
-        return Ok(());
+    let session = match clipx_downloader::start(&rt) {
+        Ok(Some(s)) => s,
+        Ok(None) => return Ok(()),
+        Err(err) => {
+            if let Some(ref record) = pending_to_confirm {
+                let outcome = rollback_pending_update_in(
+                    &updates_dir,
+                    record,
+                    &data_dir,
+                    &format!("Database initialization failed: {err}"),
+                    clipx_storage::read_sqlite_user_version,
+                );
+                eprintln!(
+                    "ClipX updater: rolled back failed update after storage error: {outcome:?}"
+                );
+            }
+            return Err(err.to_string().into());
+        }
     };
+    if let Some(ref record) = pending_to_confirm {
+        eprintln!(
+            "ClipX updater: update to {} confirmed healthy after startup",
+            record.target_version
+        );
+        confirm_pending_update_in(&updates_dir, record);
+    }
+
     let tx = session.client.tx.clone();
-    let converter = clipx_converter::start(
-        &rt,
-        session.client.settings.clone(),
-        clipx_platform::directories().0,
-    );
+    let converter = clipx_converter::start(&rt, session.client.settings.clone(), data_dir.clone());
     let conv_tx = converter.tx.clone();
-    let compressor = clipx_compressor::start_compressor(
-        &rt,
-        session.client.settings.clone(),
-        clipx_platform::directories().0,
-    );
+    let compressor =
+        clipx_compressor::start_compressor(&rt, session.client.settings.clone(), data_dir.clone());
     let cmp_tx = compressor.tx.clone();
     let (tool_watch_tx, tool_watch_rx) =
         rt.block_on(async { clipx_downloader::monitor::start_paths() });
     let updater = clipx_updater::start_updater(
         &rt,
-        clipx_updater::UpdaterStartConfig::production(
+        UpdaterStartConfig::production(
             session.client.settings.updates.auto_check,
+            session.client.settings.updates.auto_download,
+            session.client.settings.updates.auto_install,
             session.client.settings.updates.last_checked,
             session.client.settings.updates.etag.clone(),
+            startup_notice,
         ),
     );
-    let updater_quit = updater.clone();
+    let updater_exit = updater.clone();
     clipx_ui::run(
         session.client,
         converter,
@@ -99,13 +177,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tool_watch_tx,
         tool_watch_rx,
     );
-    updater_quit.quit();
+    updater_exit.quit();
     let _ = cmp_tx.try_send(clipx_compressor::CompressorRequest::Quit);
     let _ = conv_tx.try_send(clipx_converter::ConverterRequest::Quit);
     let _ = tx.try_send(clipx_downloader::Request::Quit);
     rt.block_on(session.worker)?;
     rt.shutdown_timeout(std::time::Duration::from_secs(1));
     drop(session.instance_guard);
+
+    // Apply any verified prepared update only after SQLite, workers, and single-instance
+    // locks have been completely released.
+    if let Some(pending) = updater_exit.take_pending_exit_apply()
+        && let Some(target) = clipx_updater::PlatformTarget::current()
+    {
+        let db_backup =
+            match clipx_storage::backup_data_for_update(&data_dir, &installed_version.to_tag()) {
+                Ok(Some(b)) => Some(UpdateDbSnapshot {
+                    dir: b.dir,
+                    sqlite_path: b.sqlite_path,
+                    settings_path: b.settings_path,
+                    schema_version: b.schema_version,
+                }),
+                Ok(None) => None,
+                Err(err) => {
+                    eprintln!("ClipX updater: failed to create pre-update database backup: {err}");
+                    None
+                }
+            };
+        if let Err(err) = apply_prepared_update_in(
+            &updates_dir,
+            &install_mode,
+            &pending.manifest,
+            installed_version,
+            target,
+            db_backup,
+            pending.relaunch,
+        ) {
+            eprintln!("ClipX updater: failed to apply prepared update on exit: {err}");
+        }
+    }
     Ok(())
 }
 
