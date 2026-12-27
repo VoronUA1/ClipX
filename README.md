@@ -1,45 +1,15 @@
 <div align="center">
-  <table align="center" cellpadding="12" cellspacing="0" bgcolor="#1f2937">
-    <tr><td align="center"><img src="assets/icons/app/full.svg" alt="ClipX" width="240"></td></tr>
-  </table>
-
-  <p>
-    <strong>Everything you need to download, convert and compress media.</strong><br>
-    Free forever. No subscriptions. No paywalls.
-  </p>
-
-  <p>
-    <a href="https://github.com/vegecederi/ClipX/releases/latest">
-      <img src="docs/media/download-button.svg" alt="Download ClipX" width="212">
-    </a>
-  </p>
-
-  <p><sub><a href="https://vegecederi.github.io/ClipX/">Official website</a></sub></p>
-
-  <p>
-    <a href="https://github.com/vegecederi/ClipX/releases/latest"><img src="https://img.shields.io/github/v/release/vegecederi/ClipX?style=flat-square&label=Latest%20release&color=355ece" alt="Latest release" height="20"></a>
-    <img src="https://img.shields.io/badge/Windows-x86__64-0078d4?style=flat-square&logo=windows&logoColor=white" alt="Windows x86_64" height="20">
-    <img src="https://img.shields.io/badge/Linux-x86__64-35c49a?style=flat-square&logo=linux&logoColor=white" alt="Linux x86_64" height="20">
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-4b5563?style=flat-square" alt="MIT License" height="20"></a>
-  </p>
-
-  <p>
-    <sub>Latest version: <a href="https://github.com/vegecederi/ClipX/releases/tag/v26.4.2"><strong>ClipX v26.4.2</strong></a>
-    </sub>
-  </p>
-
-  <p>
-    <a href="https://rustyard.store/apps/clipx/">
-      <img src="https://rustyard.store/badge.svg" alt="Listed on Rustyard" height="24">
-    </a>
-  </p>
-
-  <p>
-    <a href="#features">Features</a> &middot;
-    <a href="#installation">Installation</a> &middot;
-    <a href="#getting-started">Getting started</a> &middot;
-    <a href="#build-guide">Build guide</a>
-  </p>
+  <img src="assets/icons/app/full.svg" alt="ClipX" width="440"><br>
+  <a href="https://vegecederi.github.io/ClipX/">Official website</a><br>
+  <a href="https://github.com/vegecederi/ClipX/releases/latest"><img src="https://img.shields.io/github/v/release/vegecederi/ClipX?style=flat-square&label=Latest%20release&color=355ece" alt="Latest release" height="20"></a>
+  <img src="https://img.shields.io/badge/Windows-x86__64-0078d4?style=flat-square&logo=windows&logoColor=white" alt="Windows x86_64" height="20">
+  <img src="https://img.shields.io/badge/Linux-x86__64-35c49a?style=flat-square&logo=linux&logoColor=white" alt="Linux x86_64" height="20">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-4b5563?style=flat-square" alt="MIT License" height="20"></a>
+  <a href="https://rustyard.store/apps/clipx/"><img src="https://rustyard.store/badge.svg" alt="Listed on Rustyard" height="20"></a><br>
+  <a href="#features">Features</a> &middot;
+  <a href="#installation">Installation</a> &middot;
+  <a href="#getting-started">Getting started</a> &middot;
+  <a href="#build-guide">Build guide</a>
 </div>
 
 ---
