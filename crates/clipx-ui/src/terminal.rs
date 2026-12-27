@@ -516,7 +516,7 @@ impl Screen {
                                 .py(px(3.))
                                 .rounded(px(4.))
                                 .cursor_pointer()
-                                .text_size(px(11.5))
+                                .text_size(rem_px(11.5))
                                 .font_weight(if active {
                                     FontWeight::MEDIUM
                                 } else {
@@ -644,8 +644,8 @@ impl Screen {
                 .child(
                     div()
                         .max_w(px(460.))
-                        .text_size(px(SECONDARY))
-                        .line_height(px(18.))
+                        .text_size(rem_px(SECONDARY))
+                        .line_height(rem_px(18.))
                         .text_color(p.dim)
                         .text_center()
                         .child(msg),
@@ -674,7 +674,7 @@ impl Screen {
                     .rounded_full()
                     .bg(p.accent)
                     .text_color(p.ink)
-                    .text_size(px(11.))
+                    .text_size(rem_px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()
                     .on_click(cx.listener(|s, _, _, cx| {

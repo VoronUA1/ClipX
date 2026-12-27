@@ -215,7 +215,7 @@ fn size_estimate_and_conflict_avoidance_unit() {
 }
 
 #[test]
-fn real_ffmpeg_compress_video_audio_image_batch_and_cancel() {
+fn real_ffmpeg_compress_video_audio_batch_rejects_images_and_cancel() {
     if !has_ffmpeg() {
         eprintln!("Skipping real FFmpeg compressor test");
         return;
@@ -243,7 +243,7 @@ fn real_ffmpeg_compress_video_audio_image_batch_and_cancel() {
         settings.converter.max_concurrent = 2;
         let client = start_compressor(&rt, settings, root.join("data"));
 
-        // 1. Add batch (video + audio + png + invalid file)
+        // 1. Add batch (video + audio + png + invalid file). Images are refused at intake.
         client
             .tx
             .send(CompressorRequest::AddFiles(
@@ -255,11 +255,15 @@ fn real_ffmpeg_compress_video_audio_image_batch_and_cancel() {
         tokio::time::sleep(Duration::from_millis(800)).await;
 
         client.tx.send(CompressorRequest::StartAll).await.unwrap();
-        let jobs = wait_finished(&client.rx, 3, Duration::from_secs(40)).await;
+        let jobs = wait_finished(&client.rx, 2, Duration::from_secs(40)).await;
         assert_eq!(
             jobs.len(),
-            3,
-            "expected 3 valid jobs (invalid rejected on probe)"
+            2,
+            "expected 2 valid jobs (png refused at intake, invalid rejected on probe)"
+        );
+        assert!(
+            jobs.iter().all(|j| j.source.path != png),
+            "image files must never become compressor jobs"
         );
         for j in &jobs {
             assert_eq!(
@@ -277,9 +281,6 @@ fn real_ffmpeg_compress_video_audio_image_batch_and_cancel() {
                     j.final_size_bytes.unwrap() < j.source.size_bytes,
                     "WAV -> compressed audio must be smaller"
                 );
-            }
-            if j.kind == CompressKind::Image {
-                assert!(j.source.has_alpha, "RGBA PNG alpha should be detected");
             }
         }
 

@@ -116,7 +116,8 @@ pub(crate) struct NewDownloadView {
     pub format: usize,
     pub output: String,
     pub sub: String,
-    pub folder: PathBuf,
+    /// Per-operation destination; never written back to a profile or the global settings.
+    pub dest_choice: profiles::DestinationChoice,
     pub organize_by_type: bool,
     pub name: Entity<InputState>,
     pub error: String,
@@ -162,7 +163,11 @@ fn field_box(label: impl Into<SharedString>, control: impl IntoElement, p: Palet
         .min_w_0()
         .flex_shrink_0()
         .gap(px(5.))
-        .child(caption(label, p).text_size(px(11.5)).whitespace_normal())
+        .child(
+            caption(label, p)
+                .text_size(rem_px(11.5))
+                .whitespace_normal(),
+        )
         .child(control)
 }
 
@@ -173,7 +178,7 @@ fn section_header(title: impl Into<SharedString>, p: Palette) -> Div {
         .pb(px(5.))
         .border_b_1()
         .border_color(p.line.opacity(0.7))
-        .text_size(px(12.5))
+        .text_size(rem_px(12.5))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.text)
         .whitespace_normal()
@@ -315,7 +320,7 @@ impl NewDownloadView {
             format: 0,
             output: String::new(),
             sub: String::new(),
-            folder: prefs.folder.clone(),
+            dest_choice: profiles::DestinationChoice::ProfileDefault,
             organize_by_type: prefs.organize_by_type,
             name,
             error: String::new(),
@@ -629,11 +634,6 @@ impl NewDownloadView {
     }
 
     fn init_from_media(&mut self, prefs: &Settings, w: &mut Window, cx: &mut Context<Self>) {
-        self.folder = if prefs.folder.as_os_str().is_empty() {
-            clipx_platform::directories().1
-        } else {
-            prefs.folder.clone()
-        };
         self.sub.clear();
         self.playlist_mode = if self.media.playlist {
             PlaylistMode::All
@@ -652,8 +652,7 @@ impl NewDownloadView {
         let initial_name = filename(&self.media.title);
         self.name
             .update(cx, |s, cx| s.set_value(initial_name, w, cx));
-        let audio_only = !self.media.formats.iter().any(|f| !f.audio);
-        self.choose_default(audio_only, prefs);
+        self.apply_profile_defaults(prefs);
         if self.media.playlist {
             self.request_next_thumbs(24);
         }
@@ -683,15 +682,51 @@ impl NewDownloadView {
         }
     }
 
+    /// Seeds this operation's options from the selected profile. Everything stays
+    /// editable afterwards without touching the profile.
+    fn apply_profile_defaults(&mut self, prefs: &Settings) {
+        let profile = self.resolve_selected_profile(prefs);
+        let has = |audio: bool| self.media.formats.iter().any(|f| f.audio == audio);
+        let audio =
+            !has(false) || (profile.media_type == profiles::ProfileMediaType::Audio && has(true));
+        self.sub = profile
+            .download_subtitles
+            .then(|| {
+                profile
+                    .subtitle_lang
+                    .split(',')
+                    .map(str::trim)
+                    .find(|lang| self.media.subs.iter().any(|sub| sub == lang))
+            })
+            .flatten()
+            .map(str::to_owned)
+            .unwrap_or_default();
+        self.organize_by_type = match profile.effective_organize_mode() {
+            profiles::OrganizeMode::Enabled => true,
+            profiles::OrganizeMode::Disabled => false,
+            profiles::OrganizeMode::InheritGlobal => prefs.organize_by_type,
+        };
+        self.choose_default(audio, prefs);
+    }
+
     fn choose_default(&mut self, audio: bool, prefs: &Settings) {
-        self.format =
-            clipx_downloader::media::choose_format(&self.media, prefs, audio).unwrap_or_default();
+        let profile = self.resolve_selected_profile(prefs);
+        self.format = ((profile.media_type == profiles::ProfileMediaType::Audio) == audio)
+            .then(|| clipx_downloader::media::choose_format_for_profile(&self.media, &profile).ok())
+            .flatten()
+            .or_else(|| clipx_downloader::media::choose_format(&self.media, prefs, audio))
+            .unwrap_or_default();
         self.default_output(prefs);
     }
 
     fn default_output(&mut self, prefs: &Settings) {
+        let preferred = self.resolve_selected_profile(prefs).output_format;
         if let Some(f) = self.media.formats.get(self.format) {
-            self.output = clipx_downloader::media::default_output_for(f, prefs);
+            self.output = if clipx_downloader::media::output_options(f).contains(&preferred) {
+                preferred
+            } else {
+                clipx_downloader::media::default_output_for(f, prefs)
+            };
         }
     }
 
@@ -727,7 +762,8 @@ impl NewDownloadView {
                 if let Ok(Ok(Some(mut paths))) = result
                     && let Some(path) = paths.pop()
                 {
-                    v.folder = path;
+                    v.dest_choice = profiles::DestinationChoice::Custom(path);
+                    v.error.clear();
                     cx.notify();
                 }
             });
@@ -768,25 +804,68 @@ impl NewDownloadView {
         }
     }
 
+    fn reset_destination(&mut self) {
+        self.dest_choice = profiles::DestinationChoice::ProfileDefault;
+        self.error.clear();
+    }
+
+    /// Effective root folder for this operation: the custom folder picked in this window,
+    /// or the selected profile's default destination.
+    fn destination_root(&self, prefs: &Settings) -> Result<PathBuf, profiles::DestinationError> {
+        let profile = self.resolve_selected_profile(prefs);
+        self.dest_choice
+            .effective_root(prefs, &profile, &clipx_platform::default_downloads_dir())
+    }
+
+    /// Display label and warning state for the destination picker.
+    fn destination_label(&self, prefs: &Settings, cx: &App) -> (String, bool) {
+        match self.destination_root(prefs) {
+            Ok(root) => {
+                let warn = cx
+                    .try_global::<AppController>()
+                    .and_then(|c| c.dest_status_cache.get(&root))
+                    .is_some_and(|st| !st.is_ok());
+                (root.display().to_string(), warn)
+            }
+            Err(_) => (i18n::t("profile-dest-empty"), true),
+        }
+    }
+
+    fn destination_picker(&self, id_prefix: &str, p: Palette, cx: &Context<Self>) -> Div {
+        let prefs = cx.global::<AppController>().prefs.clone();
+        let (label, warn) = self.destination_label(&prefs, cx);
+        crate::widgets::destination_picker(
+            id_prefix,
+            label,
+            warn,
+            self.dest_choice.is_custom(),
+            p,
+            cx,
+            |v: &mut Self, _, _| v.reset_destination(),
+            |v: &mut Self, w, cx| v.pick_folder(w, cx),
+        )
+    }
+
     fn resolve_destination(
         &self,
         prefs: &Settings,
         kind: MediaKind,
         playlist: bool,
         name: &str,
-    ) -> PathBuf {
+    ) -> Result<PathBuf, profiles::DestinationError> {
+        let root = self.destination_root(prefs)?;
         let fallback = clipx_platform::default_downloads_dir();
-        clipx_core::profiles::resolve_download_destination(
+        Ok(clipx_core::profiles::resolve_download_destination(
             prefs,
             &fallback,
             None,
-            Some(&self.folder),
+            Some(&root),
             Some(self.organize_by_type),
             kind,
             playlist.then_some(name),
         )
         .map(|(_, eff)| eff)
-        .unwrap_or_else(|_| self.folder.clone())
+        .unwrap_or(root))
     }
 
     fn enqueue_custom(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -812,7 +891,6 @@ impl NewDownloadView {
         let Some(format) = self.media.formats.get(self.format).cloned() else {
             return;
         };
-        self.closing = true;
         let prefs = cx.global::<AppController>().prefs.clone();
         let meta = job_meta_from_media(&self.media, &format);
         let temp_job = Job {
@@ -821,7 +899,14 @@ impl NewDownloadView {
             playlist,
             ..Default::default()
         };
-        let folder = self.resolve_destination(&prefs, temp_job.media_kind(), playlist, &name);
+        let Ok(folder) = self.resolve_destination(&prefs, temp_job.media_kind(), playlist, &name)
+        else {
+            self.error = i18n::t("profile-dest-empty");
+            self.step = WizardStep::Configure;
+            cx.notify();
+            return;
+        };
+        self.closing = true;
         let _ = std::fs::create_dir_all(&folder);
         let _ = self.tx.try_send(Request::Add(Box::new(Job {
             url: self.media.url.clone(),
@@ -948,7 +1033,7 @@ impl NewDownloadView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(11.))
+                .text_size(rem_px(11.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .bg(if done {
                     p.ok.opacity(0.18)
@@ -977,7 +1062,7 @@ impl NewDownloadView {
                     .child(badge)
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(rem_px(12.5))
                             .font_weight(if active {
                                 FontWeight::SEMIBOLD
                             } else {
@@ -1019,13 +1104,14 @@ impl NewDownloadView {
         }
         let card_style = crate::media_slot::MediaSlotSize::Feature.style();
         let fallback_glyph = if m.playlist { "list-video" } else { "film" };
-        crate::media_slot::media_slot_card_interactive(
+        crate::media_slot::media_slot_list_row_interactive(
             "dl-media-summary",
             card_style,
             false,
             false,
             p,
         )
+        .border_t_1()
         .child(crate::media_slot::full_bleed_thumbnail(
             &self.thumb,
             fallback_glyph,
@@ -1064,7 +1150,7 @@ impl NewDownloadView {
                         .w_full()
                         .min_w_0()
                         .line_clamp(2)
-                        .text_size(px(14.5))
+                        .text_size(rem_px(14.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
                         .child(m.title.clone()),
@@ -1103,7 +1189,7 @@ impl NewDownloadView {
                                 .id(SharedString::from(format!("wiz-pl-mode-{mode:?}")))
                                 .flex_1()
                                 .min_w_0()
-                                .h(px(32.))
+                                .h(rem_px(32.))
                                 .px(px(8.))
                                 .justify_center()
                                 .rounded(px(6.))
@@ -1111,7 +1197,7 @@ impl NewDownloadView {
                                 .border_1()
                                 .border_color(if active { p.accent } else { p.line })
                                 .bg(if active { p.selected } else { p.rail })
-                                .text_size(px(12.))
+                                .text_size(rem_px(12.))
                                 .text_color(if active { p.text } else { p.dim })
                                 .hover(|d| d.text_color(p.text))
                                 .on_click(cx.listener(move |v, _, _, cx| {
@@ -1151,7 +1237,7 @@ impl NewDownloadView {
                                         div()
                                             .id("wiz-pl-all")
                                             .cursor_pointer()
-                                            .text_size(px(11.5))
+                                            .text_size(rem_px(11.5))
                                             .text_color(p.accent)
                                             .on_click(cx.listener(move |v, _, _, cx| {
                                                 v.playlist_selected =
@@ -1164,7 +1250,7 @@ impl NewDownloadView {
                                         div()
                                             .id("wiz-pl-none")
                                             .cursor_pointer()
-                                            .text_size(px(11.5))
+                                            .text_size(rem_px(11.5))
                                             .text_color(p.dim)
                                             .on_click(cx.listener(|v, _, _, cx| {
                                                 v.playlist_selected.clear();
@@ -1182,7 +1268,8 @@ impl NewDownloadView {
                             .w_full()
                             .flex_shrink_0()
                             .max_h(px(236.))
-                            .gap(px(5.))
+                            .border_t_1()
+                            .border_color(p.line.opacity(0.55))
                             .overflow_y_scrollbar()
                             .children(m.entries.iter().map(|entry| {
                                 let idx = entry.index;
@@ -1220,7 +1307,7 @@ impl NewDownloadView {
                                     .when(unavail, |d| {
                                         d.child(icon("ban").size(px(10.)).text_color(p.dim))
                                     });
-                                crate::media_slot::media_slot_card_interactive(
+                                crate::media_slot::media_slot_list_row_interactive(
                                     SharedString::from(format!("wiz-pl-item-{idx}")),
                                     row_style,
                                     checked,
@@ -1256,7 +1343,7 @@ impl NewDownloadView {
                                                     .child(
                                                         div()
                                                             .truncate()
-                                                            .text_size(px(12.5))
+                                                            .text_size(rem_px(12.5))
                                                             .text_color(if unavail {
                                                                 p.dim
                                                             } else {
@@ -1270,7 +1357,7 @@ impl NewDownloadView {
                                                                 i18n::t("playlist-unavailable"),
                                                                 p,
                                                             )
-                                                            .text_size(px(10.5))
+                                                            .text_size(rem_px(10.5))
                                                             .text_color(p.bad),
                                                         )
                                                     })
@@ -1280,7 +1367,7 @@ impl NewDownloadView {
                                                                 library::time(entry.duration),
                                                                 p,
                                                             )
-                                                            .text_size(px(11.)),
+                                                            .text_size(rem_px(11.)),
                                                         )
                                                     }),
                                             ),
@@ -1302,14 +1389,14 @@ impl NewDownloadView {
                     row()
                         .id(SharedString::from(format!("wiz-kind-{audio}")))
                         .flex_1()
-                        .h(px(32.))
+                        .h(rem_px(32.))
                         .justify_center()
                         .gap(px(6.))
                         .rounded(px(6.))
                         .border_1()
                         .border_color(if active { p.accent } else { p.line })
                         .bg(if active { p.selected } else { p.rail })
-                        .text_size(px(12.5))
+                        .text_size(rem_px(12.5))
                         .text_color(if active { p.text } else { p.dim })
                         .cursor_pointer()
                         .hover(|d| d.text_color(p.text))
@@ -1415,7 +1502,7 @@ impl NewDownloadView {
                 i18n::t("panel-filename"),
                 div()
                     .w_full()
-                    .min_h(px(32.))
+                    .min_h(rem_px(32.))
                     .flex()
                     .items_center()
                     .rounded(px(6.))
@@ -1434,37 +1521,7 @@ impl NewDownloadView {
             ))
             .child(field_box(
                 i18n::t("wizard-review-folder"),
-                row()
-                    .w_full()
-                    .min_h(px(32.))
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(32.))
-                            .px(px(10.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(p.line)
-                            .bg(p.rail)
-                            .flex()
-                            .items_center()
-                            .overflow_hidden()
-                            .child(caption(self.folder.display().to_string(), p).truncate()),
-                    )
-                    .child(crate::widgets::with_tooltip(
-                        "tip-wiz-pick-folder",
-                        i18n::t("tip-choose-folder"),
-                        Button::new("wiz-pick-folder")
-                            .small()
-                            .outline()
-                            .size(px(32.))
-                            .flex_shrink_0()
-                            .rounded(px(6.))
-                            .icon(icon("folder-open").size(px(15.)))
-                            .on_click(cx.listener(|v, _, w, cx| v.pick_folder(w, cx))),
-                    )),
+                self.destination_picker("wiz", p, cx),
                 p,
             ))
             .child(
@@ -1484,14 +1541,14 @@ impl NewDownloadView {
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(rem_px(12.5))
                                     .text_color(p.text)
                                     .whitespace_normal()
                                     .child(i18n::t("pref-organize-by-type")),
                             )
                             .child(
                                 caption(i18n::t("pref-organize-by-type-info"), p)
-                                    .text_size(px(11.))
+                                    .text_size(rem_px(11.))
                                     .whitespace_normal(),
                             ),
                     )
@@ -1544,7 +1601,7 @@ impl NewDownloadView {
                         .min_w_0()
                         .text_right()
                         .font_family(mono_font(cx))
-                        .text_size(px(12.5))
+                        .text_size(rem_px(12.5))
                         .text_color(p.text)
                         .whitespace_normal()
                         .child(value),
@@ -1577,7 +1634,10 @@ impl NewDownloadView {
         }
         card = card.child(review_row(
             i18n::t("wizard-review-folder"),
-            dest.display().to_string(),
+            match &dest {
+                Ok(dest) => dest.display().to_string(),
+                Err(_) => i18n::t("profile-dest-empty"),
+            },
         ));
         if let Some(bytes) = f.bytes {
             card = card.child(review_row(
@@ -1594,13 +1654,14 @@ impl NewDownloadView {
         vblock()
             .gap_4()
             .child(
-                crate::media_slot::media_slot_card_interactive(
+                crate::media_slot::media_slot_list_row_interactive(
                     "dl-review-summary",
                     review_style,
                     false,
                     false,
                     p,
                 )
+                .border_t_1()
                 .child(crate::media_slot::full_bleed_thumbnail(
                     &self.thumb,
                     review_glyph,
@@ -1616,7 +1677,7 @@ impl NewDownloadView {
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(14.))
+                                .text_size(rem_px(14.))
                                 .truncate()
                                 .child(name),
                         )
@@ -1634,7 +1695,7 @@ impl NewDownloadView {
             DownloadMode::Custom,
             DownloadMode::Batch,
         ];
-        let mut buttons = row().relative().w_full().h(px(36.)).items_center();
+        let mut buttons = row().relative().w_full().h(rem_px(36.)).items_center();
         for mode in modes {
             let selected = self.mode == mode;
             let id = match mode {
@@ -1654,7 +1715,7 @@ impl NewDownloadView {
                     .items_center()
                     .rounded(px(7.))
                     .cursor_pointer()
-                    .text_size(px(13.))
+                    .text_size(rem_px(13.))
                     .font_weight(if selected {
                         FontWeight::SEMIBOLD
                     } else {
@@ -1687,7 +1748,7 @@ impl NewDownloadView {
                 div()
                     .relative()
                     .w_full()
-                    .h(px(36.))
+                    .h(rem_px(36.))
                     .child(
                         div()
                             .absolute()
@@ -1754,7 +1815,7 @@ impl NewDownloadView {
                 .gap_2()
                 .child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(rem_px(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.text_secondary)
                         .child(i18n::t("batch-links-label")),
@@ -1770,7 +1831,7 @@ impl NewDownloadView {
                             Button::new("dl-batch-paste")
                                 .small()
                                 .outline()
-                                .h(px(28.))
+                                .h(rem_px(28.))
                                 .icon(icon("clipboard-paste").size(px(13.)))
                                 .label(i18n::t("dl-btn-paste"))
                                 .on_click(
@@ -1781,7 +1842,7 @@ impl NewDownloadView {
                             Button::new("dl-batch-clear")
                                 .small()
                                 .ghost()
-                                .h(px(28.))
+                                .h(rem_px(28.))
                                 .disabled(batch_empty)
                                 .icon(icon("x").size(px(13.)))
                                 .label(i18n::t("dl-btn-clear"))
@@ -1808,8 +1869,8 @@ impl NewDownloadView {
                     div()
                         .size_full()
                         .font_family(primary_font(cx))
-                        .text_size(px(13.))
-                        .line_height(px(26.))
+                        .text_size(rem_px(13.))
+                        .line_height(rem_px(26.))
                         .text_color(p.text)
                         .child(
                             BaseEditor::new(&self.batch_links).with_line_number_renderer(
@@ -1826,7 +1887,7 @@ impl NewDownloadView {
                 .gap(px(8.))
                 .items_center()
                 .flex_wrap()
-                .text_size(px(11.5))
+                .text_size(rem_px(11.5))
                 .child(
                     row()
                         .gap(px(6.))
@@ -1939,7 +2000,7 @@ impl NewDownloadView {
             let input_box = row()
                 .id("dl-single-url-box")
                 .w_full()
-                .h(px(42.))
+                .h(rem_px(42.))
                 .flex_shrink_0()
                 .px(px(10.))
                 .gap(px(8.))
@@ -2016,6 +2077,8 @@ impl NewDownloadView {
                     move |v, i, _, cx| {
                         if let Some(id) = profile_ids.get(i).cloned() {
                             v.selected_profile_id = id;
+                            let prefs = cx.global::<AppController>().prefs.clone();
+                            v.apply_profile_defaults(&prefs);
                             cx.notify();
                         }
                     },
@@ -2030,14 +2093,14 @@ impl NewDownloadView {
                             .child(
                                 div()
                                     .font_family(secondary_font(cx))
-                                    .text_size(px(11.))
+                                    .text_size(rem_px(11.))
                                     .text_color(p.dim)
                                     .truncate()
                                     .child(label),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(rem_px(12.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.text)
                                     .truncate()
@@ -2046,65 +2109,19 @@ impl NewDownloadView {
                     }),
                 );
 
-                let dest_fallback = if prefs.folder.as_os_str().is_empty() {
-                    clipx_platform::default_downloads_dir()
-                } else {
-                    prefs.folder.clone()
-                };
-                let (dest_label, dest_warn) = if !selected_prof.use_default_folder
-                    && selected_prof.custom_folder.as_os_str().is_empty()
-                {
-                    (i18n::t("profile-dest-empty"), true)
-                } else {
-                    let eff_root = selected_prof.resolve_root_folder(&dest_fallback);
-                    let warn = !selected_prof.use_default_folder
-                        && cx
-                            .try_global::<AppController>()
-                            .and_then(|c| c.dest_status_cache.get(&selected_prof.custom_folder))
-                            .is_some_and(|st| !st.is_ok());
-                    (eff_root.display().to_string(), warn)
-                };
-                let dest_tip = dest_label.clone();
-                let dest_row = row()
-                    .id("dl-smart-dest")
+                let dest_row = col()
                     .w_full()
                     .px_4()
-                    .py(px(8.))
+                    .py(px(9.))
                     .gap(px(7.))
-                    .items_center()
-                    .tooltip(crate::widgets::tooltip(dest_tip))
-                    .child(
-                        icon(if dest_warn {
-                            "triangle-alert"
-                        } else {
-                            "folder"
-                        })
-                        .size(px(12.5))
-                        .flex_shrink_0()
-                        .text_color(if dest_warn {
-                            p.warn
-                        } else {
-                            p.dim
-                        }),
-                    )
                     .child(
                         div()
-                            .flex_shrink_0()
                             .font_family(secondary_font(cx))
-                            .text_size(px(11.))
+                            .text_size(rem_px(11.))
                             .text_color(p.dim)
-                            .child(format!("{}:", i18n::t("dl-smart-destination"))),
+                            .child(i18n::t("dl-smart-destination")),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(mono_font(cx))
-                            .text_size(px(11.))
-                            .text_color(if dest_warn { p.warn } else { p.text_secondary })
-                            .child(dest_label),
-                    );
+                    .child(self.destination_picker("dl-smart", p, cx));
 
                 let profile_card = div()
                     .w_full()
@@ -2122,13 +2139,13 @@ impl NewDownloadView {
                 let manage_link = row()
                     .id("dl-manage-profiles")
                     .flex_shrink_0()
-                    .h(px(22.))
+                    .h(rem_px(22.))
                     .px(px(6.))
                     .gap(px(4.))
                     .items_center()
                     .rounded(px(5.))
                     .cursor_pointer()
-                    .text_size(px(12.))
+                    .text_size(rem_px(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.dim)
                     .hover(|d| d.bg(p.hover).text_color(p.text))
@@ -2180,8 +2197,8 @@ impl NewDownloadView {
                             .flex_1()
                             .min_w_0()
                             .font_family(secondary_font(cx))
-                            .text_size(px(12.))
-                            .line_height(px(17.))
+                            .text_size(rem_px(12.))
+                            .line_height(rem_px(17.))
                             .text_color(p.text_secondary)
                             .whitespace_normal()
                             .child(self.mode.description()),
@@ -2213,7 +2230,7 @@ impl NewDownloadView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(12.))
+                            .text_size(rem_px(12.))
                             .text_color(p.text)
                             .child(i18n::t_args(
                                 "dl-batch-preserved",
@@ -2226,7 +2243,7 @@ impl NewDownloadView {
         body
     }
 
-    fn render_inspecting_body(&self, p: Palette, reduce: bool, cx: &Context<Self>) -> Div {
+    fn render_inspecting_body(&self, p: Palette, cx: &Context<Self>) -> Div {
         let UnifiedStage::Inspecting {
             mode,
             ref url,
@@ -2277,7 +2294,7 @@ impl NewDownloadView {
                     .gap(px(2.))
                     .child(
                         div()
-                            .text_size(px(15.))
+                            .text_size(rem_px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text)
                             .truncate()
@@ -2290,7 +2307,7 @@ impl NewDownloadView {
                         c.child(
                             caption(domain, p)
                                 .font_family(secondary_font(cx))
-                                .text_size(px(12.))
+                                .text_size(rem_px(12.))
                                 .truncate(),
                         )
                     }),
@@ -2317,17 +2334,11 @@ impl NewDownloadView {
                             .size(px(15.))
                             .text_color(p.ok)
                             .into_any_element()
-                    } else if is_active && !reduce {
-                        gpui_component::spinner::Spinner::new()
-                            .small()
-                            .color(p.accent)
-                            .into_any_element()
                     } else if is_active {
-                        div()
-                            .size(px(8.))
-                            .rounded_full()
-                            .bg(p.accent)
-                            .into_any_element()
+                        crate::motion::spinner(
+                            icon("loader-circle").size(px(12.25)).text_color(p.accent),
+                            Duration::from_millis(800),
+                        )
                     } else {
                         div()
                             .size(px(10.))
@@ -2355,7 +2366,7 @@ impl NewDownloadView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(13.))
+                                .text_size(rem_px(13.))
                                 .font_weight(if is_active || is_failed {
                                     FontWeight::MEDIUM
                                 } else {
@@ -2389,7 +2400,7 @@ impl NewDownloadView {
                     .gap(px(4.))
                     .child(
                         div()
-                            .text_size(px(18.))
+                            .text_size(rem_px(18.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text)
                             .child(i18n::t("dl-loading-title")),
@@ -2397,8 +2408,8 @@ impl NewDownloadView {
                     .child(
                         div()
                             .font_family(secondary_font(cx))
-                            .text_size(px(12.5))
-                            .line_height(px(18.))
+                            .text_size(rem_px(12.5))
+                            .line_height(rem_px(18.))
                             .text_color(p.text_secondary)
                             .whitespace_normal()
                             .child(i18n::t(desc_key)),
@@ -2431,8 +2442,8 @@ impl NewDownloadView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(12.))
-                            .line_height(px(17.))
+                            .text_size(rem_px(12.))
+                            .line_height(rem_px(17.))
                             .text_color(p.bad)
                             .whitespace_normal()
                             .child(err_msg.to_string()),
@@ -2445,7 +2456,7 @@ impl NewDownloadView {
                     .w_full()
                     .pt_1()
                     .flex_shrink_0()
-                    .child(clipx_progress_bar("dl-inspect-bar", None, p, reduce)),
+                    .child(clipx_progress_bar(None, p)),
             );
         }
 
@@ -2467,7 +2478,9 @@ impl NewDownloadView {
         let prefs = cx.global::<AppController>().prefs.clone();
         match mode {
             DownloadMode::Smart => {
-                let selected_profile = self.resolve_selected_profile(&prefs);
+                let selected_profile = self
+                    .dest_choice
+                    .apply_to_profile(&self.resolve_selected_profile(&prefs));
                 let plan =
                     clipx_downloader::media::smart_plan_with_profile(&media, &selected_profile);
                 match plan {
@@ -2546,8 +2559,7 @@ impl Render for NewDownloadView {
                 }
                 UnifiedStage::Inspecting { ref error, .. } => (
                     None,
-                    self.render_inspecting_body(p, reduce, cx)
-                        .into_any_element(),
+                    self.render_inspecting_body(p, cx).into_any_element(),
                     false,
                     i18n::t("dl-loading-retry"),
                     "rotate-cw",
@@ -2644,7 +2656,7 @@ impl Render for NewDownloadView {
             .bg(p.bg)
             .text_color(p.text)
             .font_family(primary_font(cx))
-            .text_size(px(BODY))
+            .text_size(rem_px(BODY))
             .track_focus(&self.focus)
             .key_context("ClipXDownloadWindow")
             .on_action(cx.listener(|v, _: &Dismiss, w, cx| {
@@ -2686,7 +2698,7 @@ impl Render for NewDownloadView {
                         .bg(p.info.opacity(0.10))
                         .border_b_1()
                         .border_color(p.info.opacity(0.25))
-                        .text_size(px(12.))
+                        .text_size(rem_px(12.))
                         .text_color(p.text)
                         .child(
                             icon("info")
@@ -2715,7 +2727,7 @@ impl Render for NewDownloadView {
                         .bg(p.bad.opacity(0.12))
                         .border_b_1()
                         .border_color(p.bad.opacity(0.28))
-                        .text_size(px(12.))
+                        .text_size(rem_px(12.))
                         .text_color(p.bad)
                         .child(
                             icon("circle-alert")
@@ -2778,7 +2790,7 @@ impl Render for NewDownloadView {
                     .child(
                         Button::new("wiz-cancel")
                             .ghost()
-                            .h(px(34.))
+                            .h(rem_px(34.))
                             .rounded(px(7.))
                             .label(i18n::t("action-cancel"))
                             .on_click(cx.listener(move |v, _, w, cx| {
@@ -2802,13 +2814,13 @@ impl Render for NewDownloadView {
                                 .child(
                                     caption(status_text, p)
                                         .font_family(secondary_font(cx))
-                                        .text_size(px(12.)),
+                                        .text_size(rem_px(12.)),
                                 )
                                 .when_some(retry_payload.clone(), |r, (m, u)| {
                                     r.child(
                                         Button::new("wiz-retry")
                                             .primary()
-                                            .h(px(34.))
+                                            .h(rem_px(34.))
                                             .rounded(px(7.))
                                             .icon(icon("rotate-cw").small())
                                             .label(i18n::t("dl-loading-retry"))
@@ -2828,7 +2840,7 @@ impl Render for NewDownloadView {
                                     d.child(
                                         Button::new("wiz-back")
                                             .outline()
-                                            .h(px(34.))
+                                            .h(rem_px(34.))
                                             .rounded(px(7.))
                                             .label(i18n::t("wizard-back"))
                                             .on_click(cx.listener(|v, _, w, cx| v.go_back(w, cx))),
@@ -2837,7 +2849,7 @@ impl Render for NewDownloadView {
                                 .child(
                                     Button::new("wiz-next")
                                         .primary()
-                                        .h(px(34.))
+                                        .h(rem_px(34.))
                                         .rounded(px(7.))
                                         .disabled(!primary_enabled)
                                         .icon(icon(primary_icon).small())
@@ -2869,6 +2881,13 @@ fn ensure_unified_window(
                 cx.activate(true);
                 w.activate_window();
                 let _ = view_weak.update(cx, |v, cx| {
+                    // A reused window starts each request from the active profile.
+                    v.selected_profile_id = cx
+                        .global::<AppController>()
+                        .prefs
+                        .active_profile()
+                        .id
+                        .clone();
                     if start_inspect && let Some(ref url) = prefill_url {
                         v.single_url
                             .update(cx, |s, cx| s.set_value(url.clone(), w, cx));
@@ -2894,6 +2913,7 @@ fn ensure_unified_window(
     let bounds = Bounds::centered(None, size(px(680.), px(560.)), cx);
     let options = WindowOptions {
         app_id: Some("clipx".into()),
+        icon: app_window_icon(),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(520.), px(440.))),
         window_decorations: Some(WindowDecorations::Client),
@@ -2978,6 +2998,7 @@ pub(crate) fn open_download_window(
     let bounds = Bounds::centered(None, size(px(680.), px(560.)), cx);
     let options = WindowOptions {
         app_id: Some("clipx".into()),
+        icon: app_window_icon(),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(520.), px(440.))),
         window_decorations: Some(WindowDecorations::Client),

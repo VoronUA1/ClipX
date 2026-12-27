@@ -213,8 +213,6 @@ settings-sub-terminal = Terminal
 pref-language = Idioma
 pref-language-info = Altera o idioma da interface. Padrão do sistema segue o idioma do sistema operacional.
 pref-language-system = Padrão do sistema
-pref-clipboard = Verificar área de transferência ao obter foco
-pref-clipboard-info = Verifica automaticamente a área de transferência em busca de links suportados quando o ClipX ganha foco.
 pref-notifications = Notificações do sistema
 pref-notifications-info = Exibe notificações do sistema quando downloads forem concluídos ou falharem.
 pref-minimize = Minimizar ao fechar
@@ -239,6 +237,8 @@ pref-reduce-motion-info = Reduz animações não essenciais da interface.
 pref-primary-font = Fonte principal
 pref-primary-font-info = Usada nos textos da interface, botões, campos, menus, tooltips, diálogos e barra de status.
 pref-secondary-font = Fonte secundária
+pref-ui-font-size = Tamanho da fonte da interface
+pref-ui-font-size-info = Tamanho base dos textos da interface. Títulos e textos secundários acompanham.
 pref-secondary-font-info = Usada nos cabeçalhos de grupo da barra lateral, títulos de seções e cabeçalhos de listas. A fonte monoespaçada permanece na saída do Terminal.
 pref-meta-show = Exibir metadados técnicos
 pref-meta-type-icons = Mostrar ícones de tipo de mídia
@@ -390,6 +390,10 @@ custom-start = Iniciar download
 
 ## Painel de propriedades
 props-title = Propriedades
+props-section-general = Geral
+props-section-media = Mídia
+props-section-file = Arquivo
+props-section-dates = Datas
 props-field-title = Título
 props-field-url = Link de origem
 props-field-platform = Plataforma
@@ -660,7 +664,7 @@ err-rename-failed = Não foi possível renomear no disco: { $reason }
 
 ## Conversor de Mídia
 conv-drop-title = Arraste arquivos de mídia aqui
-conv-drop-desc = Ou clique em Adicionar arquivos para converter vídeos, áudios e imagens animadas locais.
+conv-drop-desc = Ou clique em Adicionar arquivos para converter vídeos e áudios locais.
 conv-add-files = Adicionar arquivos
 conv-convert-selected = Converter selecionado
 conv-convert-all = Converter todos
@@ -747,7 +751,7 @@ terminal-source-ffmpeg = FFmpeg
 
 ## Compressor de Mídia
 cmp-drop-title = Arraste arquivos de mídia para comprimir
-cmp-drop-desc = Arraste vídeos, áudios ou imagens — ou clique em Adicionar arquivos para reduzir o tamanho.
+cmp-drop-desc = Arraste vídeos ou áudios — ou clique em Adicionar arquivos para reduzir o tamanho.
 cmp-add-files = Adicionar arquivos
 cmp-queue-title = Mídias adicionadas
 cmp-queue-count-one = 1 arquivo pronto
@@ -1099,3 +1103,68 @@ profile-dest-invalid = Caminho de pasta inválido
 dl-dest-error-empty-custom = Este perfil exige uma pasta personalizada válida. Corrija-a em Perfis ou Configurações antes de baixar.
 dl-dest-error-unavailable = Pasta de destino indisponível ou sem permissão de escrita: { $path }
 dl-smart-destination = Destino
+
+# Destino por operação (Novo download: Smart, Personalizado, Em lote)
+dest-mode-profile = Padrão do perfil
+dest-mode-custom = Pasta personalizada
+tip-dest-restore = Restaurar padrão do perfil
+
+# Validação de arquivos de mídia locais
+media-input-rejected-image = “{ $file }” é uma imagem. O ClipX aceita apenas arquivos de vídeo e áudio.
+media-input-rejected-unsupported = “{ $file }” não é um formato de vídeo ou áudio suportado.
+media-input-rejected-many = { $count ->
+    [one] { $count } arquivo foi ignorado
+   *[other] { $count } arquivos foram ignorados
+} — o ClipX aceita apenas arquivos de vídeo e áudio.
+media-picker-filter = Vídeo e áudio
+
+settings-sub-layout = Layout
+pref-navigation-layout = Layout de navegação
+pref-navigation-layout-info = Barra lateral à esquerda ou barra de ferramentas abaixo da barra de título.
+layout-vertical = Vertical
+layout-horizontal = Horizontal
+pref-show-menu-bar = Mostrar barra de menus
+pref-show-menu-bar-info = Menus Arquivo, Editar, Exibir, Ferramentas e Ajuda na barra de título. F10 abre.
+menu-file = Arquivo
+menu-edit = Editar
+menu-view = Exibir
+menu-tools = Ferramentas
+menu-help = Ajuda
+menu-open = Menu
+menu-exit = Sair
+menu-rename = Renomear
+menu-copy-url = Copiar URL
+menu-select-all = Selecionar tudo
+menu-remove = Remover
+menu-properties = Propriedades
+menu-find = Pesquisar
+menu-preferences = Preferências…
+menu-show-sidebar = Barra lateral expandida
+menu-show-status-bar = Barra de status
+menu-font-larger = Aumentar fonte
+menu-font-smaller = Diminuir fonte
+menu-font-reset = Restaurar fonte padrão
+menu-website = Website
+menu-report-issue = Relatar um problema
+menu-check-updates = Verificar atualizações
+menu-about = Sobre o ClipX
+menu-diagnostics = Diagnóstico
+update-dialog-title-check = Atualização do software
+update-dialog-check-failed = Não foi possível verificar atualizações. Confira sua conexão.
+tool-section-format = Formato
+tool-section-video = Vídeo
+tool-section-audio = Áudio
+tool-section-image = Imagem
+tool-section-compression = Compressão
+tool-section-estimate = Estimativa de tamanho
+tool-advanced = Configurações avançadas
+tool-settings = Configurações
+tool-drop-compact = Solte mais arquivos aqui
+tool-files-count = { $count ->
+    [one] { $count } arquivo
+   *[other] { $count } arquivos
+}
+tool-status-running = { $count } em andamento
+tool-status-done = Concluídos: { $count }
+tool-status-failed = Com falha: { $count }
+action-select-profile = Selecionar perfil

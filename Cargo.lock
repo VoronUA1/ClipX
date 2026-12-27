@@ -1186,6 +1186,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
+ "image",
  "raw-window-handle",
  "tracing",
  "url",

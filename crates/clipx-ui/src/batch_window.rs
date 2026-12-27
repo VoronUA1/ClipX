@@ -307,6 +307,8 @@ pub(crate) struct BatchDownloadView {
     items: Vec<BatchItem>,
     selected_idx: Option<usize>,
     global_cfg: BatchDownloadConfig,
+    /// Profile `global_cfg` was seeded from, to re-seed only when it changes.
+    seed_profile: clipx_core::profiles::DownloadProfile,
     inspecting: bool,
     submitted: bool,
     pub scroll: ScrollHandle,
@@ -348,7 +350,11 @@ fn field_box(label: impl Into<SharedString>, control: impl IntoElement, p: Palet
         .min_w_0()
         .flex_shrink_0()
         .gap(px(5.))
-        .child(caption(label, p).text_size(px(11.5)).whitespace_normal())
+        .child(
+            caption(label, p)
+                .text_size(rem_px(11.5))
+                .whitespace_normal(),
+        )
         .child(control)
 }
 
@@ -359,7 +365,7 @@ fn section_header(title: impl Into<SharedString>, p: Palette) -> Div {
         .pb(px(5.))
         .border_b_1()
         .border_color(p.line.opacity(0.7))
-        .text_size(px(12.5))
+        .text_size(rem_px(12.5))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.text)
         .whitespace_normal()
@@ -409,7 +415,8 @@ impl BatchDownloadView {
             config_mode: ConfigMode::Global,
             items: Vec::new(),
             selected_idx: None,
-            global_cfg: BatchDownloadConfig::from_settings(&prefs),
+            global_cfg: BatchDownloadConfig::from_active_profile(&prefs),
+            seed_profile: prefs.active_profile().clone(),
             inspecting: false,
             submitted: false,
             scroll: ScrollHandle::new(),
@@ -421,6 +428,12 @@ impl BatchDownloadView {
     pub(crate) fn start_from_urls(&mut self, valid_urls: &[String], cx: &mut Context<Self>) {
         self.step = BatchStep::Configure;
         self.submitted = false;
+        if let Some(c) = cx.try_global::<AppController>()
+            && *c.prefs.active_profile() != self.seed_profile
+        {
+            self.seed_profile = c.prefs.active_profile().clone();
+            self.global_cfg = BatchDownloadConfig::from_active_profile(&c.prefs);
+        }
         let existing_keys: HashMap<String, BatchItem> = self
             .items
             .drain(..)
@@ -507,7 +520,7 @@ impl BatchDownloadView {
     pub(crate) fn render_embedded_body(&mut self, p: Palette, cx: &Context<Self>) -> Div {
         match self.step {
             BatchStep::Configure => self.render_configure_step(p, cx),
-            BatchStep::Review => self.render_review_step(p),
+            BatchStep::Review => self.render_review_step(p, cx),
         }
     }
 
@@ -687,6 +700,36 @@ impl BatchDownloadView {
         .detach();
     }
 
+    fn reset_folder(&mut self, is_global: bool) {
+        self.mutate_cfg(is_global, |c| c.folder = PathBuf::new());
+    }
+
+    /// Effective root folder for a batch configuration: its per-operation custom folder,
+    /// or the active profile's default destination.
+    fn destination_root(
+        cfg: &BatchDownloadConfig,
+        prefs: &Settings,
+    ) -> Result<PathBuf, clipx_core::profiles::DestinationError> {
+        clipx_core::profiles::DestinationChoice::from_folder(&cfg.folder).effective_root(
+            prefs,
+            prefs.active_profile(),
+            &clipx_platform::default_downloads_dir(),
+        )
+    }
+
+    fn destination_label(cfg: &BatchDownloadConfig, prefs: &Settings, cx: &App) -> (String, bool) {
+        match Self::destination_root(cfg, prefs) {
+            Ok(root) => {
+                let warn = cx
+                    .try_global::<AppController>()
+                    .and_then(|c| c.dest_status_cache.get(&root))
+                    .is_some_and(|st| !st.is_ok());
+                (root.display().to_string(), warn)
+            }
+            Err(_) => (i18n::t("profile-dest-empty"), true),
+        }
+    }
+
     fn standalone_urls(&self) -> Vec<String> {
         self.items
             .iter()
@@ -703,6 +746,14 @@ impl BatchDownloadView {
         if eligible.is_empty() {
             return false;
         }
+        let prefs_snap = cx.global::<AppController>().prefs.clone();
+        if eligible.iter().any(|it| {
+            Self::destination_root(it.effective_config(&self.global_cfg), &prefs_snap).is_err()
+        }) {
+            self.step = BatchStep::Configure;
+            cx.notify();
+            return false;
+        }
         self.submitted = true;
         let standalone = self.standalone_urls();
         let mut added = 0usize;
@@ -714,10 +765,8 @@ impl BatchDownloadView {
             let cfg = item.effective_config(&self.global_cfg);
             let fmt = cfg.select_format(media);
             let is_audio = cfg.media_type == BatchMediaType::Audio;
-            let base_folder = if cfg.folder.as_os_str().is_empty() {
-                clipx_platform::default_downloads_dir()
-            } else {
-                cfg.folder.clone()
+            let Ok(base_folder) = Self::destination_root(cfg, &prefs_snap) else {
+                continue;
             };
             let job_name = filename(&media.title);
             let output = if is_audio && cfg.output_ext.is_empty() {
@@ -731,7 +780,6 @@ impl BatchDownloadView {
                 playlist: item.is_playlist(),
                 ..Default::default()
             };
-            let prefs_snap = cx.global::<AppController>().prefs.clone();
             let fallback = clipx_platform::default_downloads_dir();
             let folder = clipx_core::profiles::resolve_download_destination(
                 &prefs_snap,
@@ -854,7 +902,7 @@ impl BatchDownloadView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(11.))
+                .text_size(rem_px(11.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .bg(if done {
                     p.ok.opacity(0.16)
@@ -883,7 +931,7 @@ impl BatchDownloadView {
                     .child(badge)
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(rem_px(12.5))
                             .font_weight(if active {
                                 FontWeight::SEMIBOLD
                             } else {
@@ -1015,13 +1063,9 @@ impl BatchDownloadView {
         let prio_labels: Vec<String> = prio_vals.iter().map(|&pr| priority_label(pr)).collect();
         let prio_cur = priority_label(cfg.priority);
 
-        let folder_str = if cfg.folder.as_os_str().is_empty() {
-            clipx_platform::default_downloads_dir()
-                .display()
-                .to_string()
-        } else {
-            cfg.folder.display().to_string()
-        };
+        let prefs = cx.global::<AppController>().prefs.clone();
+        let (folder_str, folder_warn) = Self::destination_label(cfg, &prefs, cx);
+        let folder_custom = !cfg.folder.as_os_str().is_empty();
 
         let id_prefix = if is_global { "bg" } else { "bi" };
         vblock()
@@ -1163,38 +1207,16 @@ impl BatchDownloadView {
                     ))
                     .child(field_box(
                         i18n::t("wizard-review-folder"),
-                        row()
-                            .w_full()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h(px(32.))
-                                    .px_2()
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(p.line)
-                                    .bg(p.rail)
-                                    .flex()
-                                    .items_center()
-                                    .overflow_hidden()
-                                    .child(caption(folder_str, p).truncate()),
-                            )
-                            .child(crate::widgets::with_tooltip(
-                                format!("tip-{id_prefix}-pick-dir"),
-                                i18n::t("tip-choose-folder"),
-                                Button::new(format!("{id_prefix}-pick-dir"))
-                                    .small()
-                                    .outline()
-                                    .size(px(32.))
-                                    .flex_shrink_0()
-                                    .rounded(px(6.))
-                                    .icon(icon("folder-open").size(px(15.)))
-                                    .on_click(cx.listener(move |v, _, w, cx| {
-                                        v.pick_folder(is_global, w, cx)
-                                    })),
-                            )),
+                        crate::widgets::destination_picker(
+                            id_prefix,
+                            folder_str,
+                            folder_warn,
+                            folder_custom,
+                            p,
+                            cx,
+                            move |v: &mut Self, _, _| v.reset_folder(is_global),
+                            move |v: &mut Self, w, cx| v.pick_folder(is_global, w, cx),
+                        ),
                         p,
                     )),
             )
@@ -1206,7 +1228,7 @@ impl BatchDownloadView {
                     .pt_1()
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(rem_px(12.5))
                             .text_color(p.text)
                             .child(i18n::t("pref-organize-by-type")),
                     )
@@ -1238,7 +1260,6 @@ impl BatchDownloadView {
         let mut body = vblock().gap(px(12.));
 
         // Metadata extraction status bar (shared flat progress bar across Smart/Custom/Batch)
-        let reduce = cx.global::<AppController>().prefs.reduce;
         let progress_frac = (total > 0).then_some(done as f32 / total as f32);
         body = body.child(
             col()
@@ -1260,18 +1281,18 @@ impl BatchDownloadView {
                             row()
                                 .gap_2()
                                 .items_center()
-                                .child(if self.inspecting && !reduce {
-                                    gpui_component::spinner::Spinner::new()
-                                        .small()
-                                        .color(p.accent)
-                                        .into_any_element()
+                                .child(if self.inspecting {
+                                    crate::motion::spinner(
+                                        icon("loader-circle").size(px(12.25)).text_color(p.accent),
+                                        Duration::from_millis(800),
+                                    )
                                 } else {
-                                    icon(if self.inspecting { "loader" } else { "check" })
+                                    icon("check")
                                         .size(px(14.))
-                                        .text_color(if self.inspecting { p.accent } else { p.ok })
+                                        .text_color(p.ok)
                                         .into_any_element()
                                 })
-                                .child(div().text_size(px(12.)).text_color(p.text).child(
+                                .child(div().text_size(rem_px(12.)).text_color(p.text).child(
                                     if self.inspecting {
                                         i18n::t_args(
                                             "batch-inspecting-progress",
@@ -1296,12 +1317,7 @@ impl BatchDownloadView {
                         }),
                 )
                 .when(self.inspecting, |c| {
-                    c.child(clipx_progress_bar(
-                        "batch-inspect-bar",
-                        progress_frac,
-                        p,
-                        reduce,
-                    ))
+                    c.child(clipx_progress_bar(progress_frac, p))
                 }),
         );
 
@@ -1403,12 +1419,12 @@ impl BatchDownloadView {
 
             let status_badge = match &item.status {
                 ItemStatus::Loading => div()
-                    .text_size(px(10.5))
+                    .text_size(rem_px(10.5))
                     .text_color(p.dim)
                     .child(i18n::t("batch-item-loading"))
                     .into_any_element(),
                 ItemStatus::Ready => div()
-                    .text_size(px(10.5))
+                    .text_size(rem_px(10.5))
                     .text_color(p.ok)
                     .child(i18n::t("batch-item-ready"))
                     .into_any_element(),
@@ -1416,7 +1432,7 @@ impl BatchDownloadView {
                     let tip = reason.clone();
                     div()
                         .id(SharedString::from(format!("batch-err-{idx}")))
-                        .text_size(px(10.5))
+                        .text_size(rem_px(10.5))
                         .text_color(p.bad)
                         .child(i18n::t("batch-item-failed"))
                         .tooltip(crate::widgets::tooltip(tip.clone()))
@@ -1438,7 +1454,7 @@ impl BatchDownloadView {
                         SharedString::from(format!("tip-batch-retry-{idx}")),
                         i18n::t("batch-item-retry"),
                         Button::new(SharedString::from(format!("batch-retry-{idx}")))
-                            .xsmall()
+                            .icon_box(17.5, 13.)
                             .ghost()
                             .icon(icon("rotate-cw").size(px(13.)).text_color(p.dim))
                             .on_click(cx.listener(move |v, _, _, cx| {
@@ -1451,7 +1467,7 @@ impl BatchDownloadView {
                     SharedString::from(format!("tip-batch-rm-{idx}")),
                     i18n::t("batch-item-remove"),
                     Button::new(SharedString::from(format!("batch-rm-{idx}")))
-                        .xsmall()
+                        .icon_box(17.5, 13.)
                         .ghost()
                         .icon(icon("trash").size(px(13.)).text_color(p.dim))
                         .on_click(cx.listener(move |v, _, _, cx| {
@@ -1492,7 +1508,7 @@ impl BatchDownloadView {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(12.5))
+                                    .text_size(rem_px(12.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.text)
                                     .child(title),
@@ -1504,7 +1520,7 @@ impl BatchDownloadView {
                                         .py(px(1.))
                                         .rounded(px(4.))
                                         .bg(p.accent.opacity(0.18))
-                                        .text_size(px(10.))
+                                        .text_size(rem_px(10.))
                                         .text_color(p.accent)
                                         .child(i18n::t("batch-item-customized")),
                                 )
@@ -1658,7 +1674,7 @@ impl BatchDownloadView {
                                         .child(
                                             div()
                                                 .truncate()
-                                                .text_size(px(12.))
+                                                .text_size(rem_px(12.))
                                                 .text_color(p.text)
                                                 .child(entry.title.clone()),
                                         )
@@ -1668,13 +1684,13 @@ impl BatchDownloadView {
                                                 .when(entry.duration > 0, |r| {
                                                     r.child(
                                                         caption(library::time(entry.duration), p)
-                                                            .text_size(px(11.)),
+                                                            .text_size(rem_px(11.)),
                                                     )
                                                 })
                                                 .when(is_dup, |r| {
                                                     r.child(
                                                         div()
-                                                            .text_size(px(10.))
+                                                            .text_size(rem_px(10.))
                                                             .text_color(p.warn)
                                                             .child(i18n::t(
                                                                 "batch-item-playlist-dup",
@@ -1697,7 +1713,7 @@ impl BatchDownloadView {
         body
     }
 
-    fn render_review_step(&self, p: Palette) -> Div {
+    fn render_review_step(&self, p: Palette, cx: &App) -> Div {
         let eligible: Vec<&BatchItem> = self.items.iter().filter(|it| it.is_eligible()).collect();
         let playlists = eligible.iter().filter(|it| it.is_playlist()).count();
         let failed = self
@@ -1737,13 +1753,8 @@ impl BatchDownloadView {
             )
         };
 
-        let dest = if self.global_cfg.folder.as_os_str().is_empty() {
-            clipx_platform::default_downloads_dir()
-                .display()
-                .to_string()
-        } else {
-            self.global_cfg.folder.display().to_string()
-        };
+        let prefs = cx.global::<AppController>().prefs.clone();
+        let (dest, _) = Self::destination_label(&self.global_cfg, &prefs, cx);
 
         let mode_label = if custom_count > 0 {
             i18n::t_args("batch-review-mode-mixed", &[("count", custom_count.into())])
@@ -1756,7 +1767,7 @@ impl BatchDownloadView {
                 .w_full()
                 .justify_between()
                 .items_center()
-                .text_size(px(12.5))
+                .text_size(rem_px(12.5))
                 .child(div().text_color(p.dim).child(label))
                 .child(
                     div()
@@ -1813,7 +1824,7 @@ impl BatchDownloadView {
                     .bg(p.warn.opacity(0.12))
                     .border_1()
                     .border_color(p.warn.opacity(0.35))
-                    .text_size(px(12.))
+                    .text_size(rem_px(12.))
                     .text_color(p.text)
                     .child(i18n::t("batch-review-skipped-hint")),
             );

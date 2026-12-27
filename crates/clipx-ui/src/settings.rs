@@ -49,30 +49,19 @@ impl Screen {
             ($title:expr, $body:expr) => {{ crate::panel::settings_group($title, $body(col().flex_shrink_0()), None, p, cx) }};
         }
         macro_rules! preference {
-            ($field:ident,$id:literal,$label:expr,$info:expr,$control:expr) => {
-                Self::preference(
-                    $id,
-                    $label,
-                    $info,
-                    prefs.$field != defaults.$field,
-                    $control,
-                    p,
-                    cx,
-                    {
-                        let value = defaults.$field.to_owned();
-                        move |s, _, _| s.prefs.$field = value.to_owned()
-                    },
-                )
+            ($field:ident,$id:literal,$control:expr) => {
+                Self::preference($id, prefs.$field != defaults.$field, $control, p, cx, {
+                    let value = defaults.$field.to_owned();
+                    move |s, _, _| s.prefs.$field = value.to_owned()
+                })
             };
         }
         macro_rules! toggle {
-            ($field:ident,$id:literal,$label:expr,$info:expr) => {{
-                let lbl = $label;
+            ($field:ident,$id:literal) => {{
+                let lbl = crate::settings_registry::label($id);
                 preference!(
                     $field,
                     $id,
-                    lbl.clone(),
-                    $info,
                     gpui_component::switch::Switch::new(concat!("switch-", $id))
                         .checked(prefs.$field)
                         .color(p.accent)
@@ -87,12 +76,10 @@ impl Screen {
             }};
         }
         macro_rules! meta_toggle {
-            ($field:ident,$id:literal,$label:expr,$info:expr,$disabled:expr) => {{
-                let lbl = $label;
+            ($field:ident,$id:literal,$disabled:expr) => {{
+                let lbl = crate::settings_registry::label($id);
                 Self::preference(
                     $id,
-                    lbl.clone(),
-                    $info,
                     prefs.metadata.$field != defaults.metadata.$field,
                     gpui_component::switch::Switch::new(concat!("meta-switch-", $id))
                         .checked(prefs.metadata.$field)
@@ -114,12 +101,10 @@ impl Screen {
             }};
         }
         macro_rules! status_vis_toggle {
-            ($field:ident,$id:literal,$label:expr) => {{
-                let lbl = $label;
+            ($field:ident,$id:literal) => {{
+                let lbl = crate::settings_registry::label($id);
                 Self::preference(
                     $id,
-                    lbl.clone(),
-                    None,
                     prefs.status_bar.$field != defaults.status_bar.$field,
                     gpui_component::switch::Switch::new(concat!("sb-switch-", $id))
                         .checked(prefs.status_bar.$field)
@@ -140,12 +125,10 @@ impl Screen {
             }};
         }
         macro_rules! choice {
-            ($field:ident,$id:literal,$label:expr,$info:expr,$options:expr) => {
+            ($field:ident,$id:literal,$options:expr) => {
                 preference!(
                     $field,
                     $id,
-                    $label,
-                    $info,
                     choices(
                         $id,
                         prefs.$field.to_string(),
@@ -176,8 +159,6 @@ impl Screen {
                 };
                 let language_row = Self::preference(
                     "language",
-                    i18n::t("pref-language"),
-                    Some(i18n::t("pref-language-info")),
                     prefs.language != defaults.language,
                     choices(
                         "language",
@@ -204,30 +185,9 @@ impl Screen {
                     i18n::t("settings-section-general"),
                     |d: Div| d
                         .child(language_row)
-                        .child(toggle!(
-                            clipboard,
-                            "clipboard",
-                            i18n::t("pref-clipboard"),
-                            Some(i18n::t("pref-clipboard-info"))
-                        ))
-                        .child(toggle!(
-                            minimize,
-                            "minimize",
-                            i18n::t("pref-minimize"),
-                            Some(i18n::t("pref-minimize-info"))
-                        ))
-                        .child(toggle!(
-                            open_on_double_click,
-                            "open-double-click",
-                            i18n::t("pref-open-double-click"),
-                            Some(i18n::t("pref-open-double-click-info"))
-                        ))
-                        .child(toggle!(
-                            open_on_enter,
-                            "open-enter",
-                            i18n::t("pref-open-enter"),
-                            Some(i18n::t("pref-open-enter-info"))
-                        ))
+                        .child(toggle!(minimize, "minimize"))
+                        .child(toggle!(open_on_double_click, "open-double-click"))
+                        .child(toggle!(open_on_enter, "open-enter"))
                 )]
             }
 
@@ -257,8 +217,6 @@ impl Screen {
                 };
                 let theme_row = Self::preference(
                     "theme",
-                    i18n::t("pref-theme"),
-                    None,
                     current_pref != default_pref,
                     choices(
                         "theme",
@@ -295,8 +253,6 @@ impl Screen {
                 );
                 let accent_row = Self::preference(
                     "accent-color",
-                    i18n::t("pref-accent"),
-                    Some(i18n::t("pref-accent-info")),
                     !prefs.accent.is_empty(),
                     self.accent_control(p, cx),
                     p,
@@ -325,8 +281,6 @@ impl Screen {
                 );
                 let primary_font_row = Self::preference(
                     "primary-font",
-                    i18n::t("pref-primary-font"),
-                    Some(i18n::t("pref-primary-font-info")),
                     current_primary != clipx_core::DEFAULT_PRIMARY_FONT,
                     choices(
                         "primary-font",
@@ -354,8 +308,6 @@ impl Screen {
                 );
                 let secondary_font_row = Self::preference(
                     "secondary-font",
-                    i18n::t("pref-secondary-font"),
-                    Some(i18n::t("pref-secondary-font-info")),
                     current_secondary != clipx_core::DEFAULT_SECONDARY_FONT,
                     choices(
                         "secondary-font",
@@ -381,143 +333,113 @@ impl Screen {
                         set_active_fonts(&s.prefs.primary_font, &s.prefs.secondary_font, cx);
                     },
                 );
+                let ui_size = clipx_core::normalize_ui_font_size(prefs.ui_font_size);
+                let ui_font_row = Self::preference(
+                    "ui-font-size",
+                    ui_size != clipx_core::DEFAULT_UI_FONT_SIZE,
+                    row()
+                        .gap_3()
+                        .items_center()
+                        .child(
+                            div().w(px(180.)).child(
+                                gpui_component::slider::Slider::new(&self.ui_font_slider)
+                                    .accessibility_label(crate::settings_registry::label(
+                                        "ui-font-size",
+                                    )),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .w(rem_px(42.))
+                                .text_right()
+                                .font_family(mono_font(cx))
+                                .text_size(rem_px(12.5))
+                                .child(format!("{ui_size} px")),
+                        ),
+                    p,
+                    cx,
+                    |s, w, cx| {
+                        let size = clipx_core::DEFAULT_UI_FONT_SIZE;
+                        s.prefs.ui_font_size = size;
+                        s.ui_font_slider.update(cx, |slider, cx| {
+                            slider.set_value(size as f32, w, cx);
+                        });
+                    },
+                );
                 let meta_disabled = !prefs.metadata.show_technical;
 
-                // Anchor 0: Theme · Anchor 1: Fonts · Anchor 2: Download metadata · Anchor 3: Status bar
+                let horizontal = prefs.navigation_layout == NavigationLayout::Horizontal;
+                let navigation_row = Self::preference(
+                    "navigation-layout",
+                    prefs.navigation_layout != defaults.navigation_layout,
+                    choices(
+                        "navigation-layout",
+                        i18n::t(if horizontal {
+                            "layout-horizontal"
+                        } else {
+                            "layout-vertical"
+                        }),
+                        vec![i18n::t("layout-vertical"), i18n::t("layout-horizontal")],
+                        cx,
+                        |s, i, _, cx| {
+                            s.prefs.navigation_layout = if i == 1 {
+                                NavigationLayout::Horizontal
+                            } else {
+                                NavigationLayout::Vertical
+                            };
+                            s.save(cx);
+                            cx.refresh_windows();
+                        },
+                    ),
+                    p,
+                    cx,
+                    |s, _, cx| {
+                        s.prefs.navigation_layout = NavigationLayout::default();
+                        cx.refresh_windows();
+                    },
+                );
+
+                // Anchor 0: Theme · Anchor 1: Layout · Anchor 2: Fonts · Anchor 3: Download
+                // metadata · Anchor 4: Status bar
                 vec![
                     flat_group!(i18n::t("settings-sub-theme"), |d: Div| d
                         .child(theme_row)
                         .child(accent_row)
-                        .child(toggle!(
-                            reduce,
-                            "reduce-motion",
-                            i18n::t("pref-reduce-motion"),
-                            Some(i18n::t("pref-reduce-motion-info"))
-                        ))),
+                        .child(toggle!(reduce, "reduce-motion"))),
+                    flat_group!(i18n::t("settings-sub-layout"), |d: Div| d
+                        .child(navigation_row)
+                        .child(toggle!(show_menu_bar, "show-menu-bar"))),
                     flat_group!(i18n::t("settings-sub-fonts"), |d: Div| d
                         .child(primary_font_row)
-                        .child(secondary_font_row)),
+                        .child(secondary_font_row)
+                        .child(ui_font_row)),
                     flat_group!(i18n::t("settings-sub-metadata"), |d: Div| d
-                        .child(meta_toggle!(
-                            show_type_icons,
-                            "meta-type-icons",
-                            i18n::t("pref-meta-type-icons"),
-                            Some(i18n::t("pref-meta-type-icons-info")),
-                            false
-                        ))
-                        .child(meta_toggle!(
-                            show_technical,
-                            "meta-show",
-                            i18n::t("pref-meta-show"),
-                            None,
-                            false
-                        ))
-                        .child(meta_toggle!(
-                            format,
-                            "meta-format",
-                            i18n::t("pref-meta-format"),
-                            None,
-                            meta_disabled
-                        ))
-                        .child(meta_toggle!(
-                            resolution,
-                            "meta-resolution",
-                            i18n::t("pref-meta-resolution"),
-                            None,
-                            meta_disabled
-                        ))
-                        .child(meta_toggle!(
-                            fps,
-                            "meta-fps",
-                            i18n::t("pref-meta-fps"),
-                            None,
-                            meta_disabled
-                        ))
-                        .child(meta_toggle!(
-                            codecs,
-                            "meta-codecs",
-                            i18n::t("pref-meta-codecs"),
-                            None,
-                            meta_disabled
-                        ))
-                        .child(meta_toggle!(
-                            bitrate,
-                            "meta-bitrate",
-                            i18n::t("pref-meta-bitrate"),
-                            None,
-                            meta_disabled
-                        ))
-                        .child(meta_toggle!(
-                            file_size,
-                            "meta-size",
-                            i18n::t("pref-meta-size"),
-                            None,
-                            meta_disabled
-                        ))
-                        .child(meta_toggle!(
-                            duration,
-                            "meta-duration",
-                            i18n::t("pref-meta-duration"),
-                            None,
-                            meta_disabled
-                        ))
-                        .child(meta_toggle!(
-                            author,
-                            "meta-author",
-                            i18n::t("pref-meta-author"),
-                            None,
-                            meta_disabled
-                        ))
-                        .child(meta_toggle!(
-                            platform,
-                            "meta-platform",
-                            i18n::t("pref-meta-platform"),
-                            None,
-                            meta_disabled
-                        ))
-                        .child(meta_toggle!(
-                            completion_date,
-                            "meta-date",
-                            i18n::t("pref-meta-date"),
-                            None,
-                            meta_disabled
-                        ))),
+                        .child(meta_toggle!(show_type_icons, "meta-type-icons", false))
+                        .child(meta_toggle!(show_technical, "meta-show", false))
+                        .child(meta_toggle!(format, "meta-format", meta_disabled))
+                        .child(meta_toggle!(resolution, "meta-resolution", meta_disabled))
+                        .child(meta_toggle!(fps, "meta-fps", meta_disabled))
+                        .child(meta_toggle!(codecs, "meta-codecs", meta_disabled))
+                        .child(meta_toggle!(bitrate, "meta-bitrate", meta_disabled))
+                        .child(meta_toggle!(file_size, "meta-size", meta_disabled))
+                        .child(meta_toggle!(duration, "meta-duration", meta_disabled))
+                        .child(meta_toggle!(author, "meta-author", meta_disabled))
+                        .child(meta_toggle!(platform, "meta-platform", meta_disabled))
+                        .child(meta_toggle!(completion_date, "meta-date", meta_disabled))),
                     flat_group!(i18n::t("settings-sub-statusbar"), |d: Div| d
-                        .child(status_vis_toggle!(
-                            show_bar,
-                            "sb-show-bar",
-                            i18n::t("pref-sb-show")
-                        ))
-                        .child(status_vis_toggle!(
-                            show_sidebar,
-                            "sb-sidebar",
-                            i18n::t("pref-sb-sidebar")
-                        ))
-                        .child(status_vis_toggle!(
-                            show_status,
-                            "sb-status",
-                            i18n::t("pref-sb-status")
-                        ))
-                        .child(status_vis_toggle!(
-                            show_speed,
-                            "sb-speed",
-                            i18n::t("pref-sb-speed")
-                        ))
-                        .child(status_vis_toggle!(
-                            show_update,
-                            "sb-update",
-                            i18n::t("pref-sb-update")
-                        ))
+                        .child(status_vis_toggle!(show_bar, "sb-show-bar"))
+                        .child(status_vis_toggle!(show_sidebar, "sb-sidebar"))
+                        .child(status_vis_toggle!(show_status, "sb-status"))
+                        .child(status_vis_toggle!(show_speed, "sb-speed"))
+                        .child(status_vis_toggle!(show_update, "sb-update"))
                         .child(Self::preference(
                             "reset-statusbar",
-                            i18n::t("pref-sb-reset"),
-                            Some(i18n::t("pref-sb-reset-desc")),
                             false,
                             Button::new("reset-statusbar")
                                 .small()
                                 .outline()
                                 .rounded(px(6.))
-                                .h(px(28.))
+                                .h(rem_px(28.))
                                 .px_3()
                                 .label(i18n::t("action-reset"))
                                 .on_click(cx.listener(|s, _, _, cx| {
@@ -537,14 +459,12 @@ impl Screen {
                 let nd = &defaults.notification_prefs;
                 let master_enabled = np.enabled && prefs.notifications;
                 macro_rules! notif_toggle {
-                    ($field:ident, $id:literal, $label:expr, $info:expr, $disabled:expr) => {{
+                    ($field:ident, $id:literal, $disabled:expr) => {{
                         let cur = np.$field;
                         let def = nd.$field;
                         let disabled = $disabled;
                         Self::preference(
                             $id,
-                            $label,
-                            $info,
                             cur != def,
                             Switch::new($id)
                                 .checked(cur)
@@ -563,8 +483,6 @@ impl Screen {
                 }
                 let master_row = Self::preference(
                     "notif-enabled",
-                    i18n::t("pref-notif-enabled"),
-                    Some(i18n::t("pref-notif-enabled-info")),
                     master_enabled != nd.enabled,
                     Switch::new("notif-enabled")
                         .checked(master_enabled)
@@ -585,39 +503,21 @@ impl Screen {
                     i18n::t("settings-section-notifications"),
                     |d: Div| d
                         .child(master_row)
-                        .child(notif_toggle!(
-                            downloads,
-                            "notif-downloads",
-                            i18n::t("pref-notif-downloads"),
-                            Some(i18n::t("pref-notif-downloads-info")),
-                            sub_disabled
-                        ))
+                        .child(notif_toggle!(downloads, "notif-downloads", sub_disabled))
                         .child(notif_toggle!(
                             conversions,
                             "notif-conversions",
-                            i18n::t("pref-notif-conversions"),
-                            Some(i18n::t("pref-notif-conversions-info")),
                             sub_disabled
                         ))
                         .child(notif_toggle!(
                             compressions,
                             "notif-compressions",
-                            i18n::t("pref-notif-compressions"),
-                            Some(i18n::t("pref-notif-compressions-info")),
                             sub_disabled
                         ))
-                        .child(notif_toggle!(
-                            errors,
-                            "notif-errors",
-                            i18n::t("pref-notif-errors"),
-                            Some(i18n::t("pref-notif-errors-info")),
-                            sub_disabled
-                        ))
+                        .child(notif_toggle!(errors, "notif-errors", sub_disabled))
                         .child(notif_toggle!(
                             when_focused,
                             "notif-when-focused",
-                            i18n::t("pref-notif-when-focused"),
-                            Some(i18n::t("pref-notif-when-focused-info")),
                             sub_disabled
                         ))
                 )]
@@ -638,8 +538,6 @@ impl Screen {
                 };
                 let behavior_row = Self::preference(
                     "new-download-behavior",
-                    i18n::t("pref-new-download-behavior"),
-                    Some(i18n::t("pref-new-download-behavior-desc")),
                     prefs.new_download_behavior != defaults.new_download_behavior,
                     choices(
                         "new-download-behavior",
@@ -662,43 +560,14 @@ impl Screen {
                 let general_section =
                     flat_group!(i18n::t("settings-sub-downloads-general"), |d: Div| d
                         .child(behavior_row)
-                        .child(toggle!(
-                            auto_paste_links,
-                            "auto-paste-links",
-                            i18n::t("pref-auto-paste-links"),
-                            Some(i18n::t("pref-auto-paste-links-info"))
-                        ))
-                        .child(preference!(
-                            folder,
-                            "folder",
-                            i18n::t("pref-folder"),
-                            Some(i18n::t("pref-folder-info")),
-                            self.path(1, p, cx)
-                        ))
-                        .child(choice!(
-                            limit,
-                            "limit",
-                            i18n::t("pref-limit"),
-                            Some(i18n::t("pref-limit-info")),
-                            [1usize, 2, 3, 4, 5, 6, 7, 8]
-                        ))
-                        .child(toggle!(
-                            organize_by_type,
-                            "organize-by-type",
-                            i18n::t("pref-organize-by-type"),
-                            Some(i18n::t("pref-organize-by-type-info"))
-                        ))
-                        .child(toggle!(
-                            auto_retry,
-                            "auto-retry",
-                            i18n::t("pref-auto-retry"),
-                            Some(i18n::t("pref-auto-retry-info"))
-                        ))
+                        .child(toggle!(auto_paste_links, "auto-paste-links"))
+                        .child(preference!(folder, "folder", self.path(1, p, cx)))
+                        .child(choice!(limit, "limit", [1usize, 2, 3, 4, 5, 6, 7, 8]))
+                        .child(toggle!(organize_by_type, "organize-by-type"))
+                        .child(toggle!(auto_retry, "auto-retry"))
                         .child(choice!(
                             max_auto_retries,
                             "max-auto-retries",
-                            i18n::t("pref-max-auto-retries"),
-                            Some(i18n::t("pref-max-auto-retries-info")),
                             [1u32, 2, 3, 5, 10]
                         )));
 
@@ -718,8 +587,6 @@ impl Screen {
                 let active_default_id = profiles::default_profile_id();
                 let active_profile_row = Self::preference(
                     "active-profile",
-                    i18n::t("profile-active"),
-                    Some(i18n::t("profile-active-desc")),
                     active_prof.id != active_default_id,
                     choices(
                         "active-profile",
@@ -727,12 +594,8 @@ impl Screen {
                         profile_labels,
                         cx,
                         move |s, i, w, cx| {
-                            if let Some(id) = profile_ids.get(i).cloned() {
-                                s.prefs.active_profile_id = id;
-                                let next = s.prefs.active_profile().clone();
-                                s.sync_profile_inputs(&next, w, cx);
-                                s.save(cx);
-                                cx.refresh_windows();
+                            if let Some(id) = profile_ids.get(i) {
+                                s.set_active_profile(id, w, cx);
                             }
                         },
                     ),
@@ -751,14 +614,12 @@ impl Screen {
                 let _ = active_idx;
                 let manage_profiles_row = Self::preference(
                     "manage-profiles",
-                    i18n::t("profile-manage"),
-                    Some(i18n::t("profile-manage-desc")),
                     false,
                     Button::new("btn-manage-profiles")
                         .small()
                         .outline()
                         .rounded(px(6.))
-                        .h(px(28.))
+                        .h(rem_px(28.))
                         .px_3()
                         .icon(icon("settings").size(px(13.)))
                         .label(i18n::t("profile-manage"))
@@ -817,14 +678,12 @@ impl Screen {
                     !speed_raw.trim().is_empty() && speed_raw.trim().parse::<u32>().is_err();
                 let speed_limit_row = Self::preference(
                     "speed-limit",
-                    i18n::t("pref-speed-limit"),
-                    Some(i18n::t("pref-limit-speed-info")),
                     prefs.speed_limit != defaults.speed_limit
                         || prefs.speed_unit != defaults.speed_unit,
                     row()
                         .gap_2()
                         .when(speed_invalid, |d| {
-                            d.child(caption("0-9", p).text_size(px(11.)).text_color(p.bad))
+                            d.child(caption("0-9", p).text_size(rem_px(11.)).text_color(p.bad))
                         })
                         .child(
                             div()
@@ -865,15 +724,13 @@ impl Screen {
                 let proxy_invalid = !valid_proxy(&proxy_raw);
                 let proxy_row = Self::preference(
                     "proxy",
-                    i18n::t("pref-proxy"),
-                    Some(i18n::t("pref-proxy-info")),
                     !prefs.proxy.is_empty(),
                     row()
                         .gap_2()
                         .when(proxy_invalid, |d| {
                             d.child(
                                 caption("http(s):// | socks5://", p)
-                                    .text_size(px(11.))
+                                    .text_size(rem_px(11.))
                                     .text_color(p.bad),
                             )
                         })
@@ -903,39 +760,18 @@ impl Screen {
                     },
                 );
                 vec![flat_group!(i18n::t("settings-sub-network"), |d: Div| d
-                    .child(toggle!(
-                        limit_speed,
-                        "limit-speed",
-                        i18n::t("pref-limit-speed"),
-                        Some(i18n::t("pref-limit-speed-info"))
-                    ))
+                    .child(toggle!(limit_speed, "limit-speed"))
                     .child(speed_limit_row)
                     .child(choice!(
                         concurrent_fragments,
                         "concurrent-fragments",
-                        i18n::t("pref-concurrent-fragments"),
-                        Some(i18n::t("pref-concurrent-fragments-info")),
                         [1u32, 2, 4, 6, 8, 12, 16]
                     ))
-                    .child(choice!(
-                        socket_timeout,
-                        "timeout",
-                        i18n::t("pref-timeout"),
-                        Some(i18n::t("pref-timeout-info")),
-                        [10u32, 20, 30, 60, 120]
-                    ))
-                    .child(choice!(
-                        retries,
-                        "retries",
-                        i18n::t("pref-retries"),
-                        None,
-                        [0u32, 3, 5, 10, 20, 50]
-                    ))
+                    .child(choice!(socket_timeout, "timeout", [10u32, 20, 30, 60, 120]))
+                    .child(choice!(retries, "retries", [0u32, 3, 5, 10, 20, 50]))
                     .child(choice!(
                         fragment_retries,
                         "fragment-retries",
-                        i18n::t("pref-fragment-retries"),
-                        None,
                         [0u32, 3, 5, 10, 20, 50]
                     ))
                     .child(proxy_row))]
@@ -950,8 +786,6 @@ impl Screen {
                 };
                 let threads_row = Self::preference(
                     "ffmpeg-threads",
-                    i18n::t("pref-ffmpeg-threads"),
-                    None,
                     prefs.ffmpeg_threads != defaults.ffmpeg_threads,
                     choices(
                         "ffmpeg-threads",
@@ -978,73 +812,24 @@ impl Screen {
                 // Anchor 0: Download behavior · Anchor 1: Post-processing
                 vec![
                     flat_group!(i18n::t("settings-sub-behavior"), |d: Div| d
-                        .child(toggle!(
-                            resume_incomplete,
-                            "resume",
-                            i18n::t("pref-resume"),
-                            None
-                        ))
-                        .child(toggle!(
-                            keep_partial,
-                            "keep-partial",
-                            i18n::t("pref-keep-partial"),
-                            None
-                        ))
-                        .child(toggle!(
-                            restrict_filenames,
-                            "restrict-filenames",
-                            i18n::t("pref-restrict-filenames"),
-                            None
-                        ))
-                        .child(toggle!(
-                            embed_metadata,
-                            "embed-metadata",
-                            i18n::t("pref-embed-metadata"),
-                            None
-                        ))
-                        .child(toggle!(
-                            embed_thumbnail,
-                            "embed-thumbnail",
-                            i18n::t("pref-embed-thumbnail"),
-                            None
-                        ))
-                        .child(toggle!(
-                            embed_subtitles,
-                            "embed-subtitles",
-                            i18n::t("pref-embed-subtitles"),
-                            None
-                        ))
-                        .child(toggle!(
-                            write_description,
-                            "write-description",
-                            i18n::t("pref-write-description"),
-                            None
-                        ))
-                        .child(toggle!(
-                            write_info_json,
-                            "write-info-json",
-                            i18n::t("pref-write-info-json"),
-                            None
-                        ))),
+                        .child(toggle!(resume_incomplete, "resume"))
+                        .child(toggle!(keep_partial, "keep-partial"))
+                        .child(toggle!(restrict_filenames, "restrict-filenames"))
+                        .child(toggle!(embed_metadata, "embed-metadata"))
+                        .child(toggle!(embed_thumbnail, "embed-thumbnail"))
+                        .child(toggle!(embed_subtitles, "embed-subtitles"))
+                        .child(toggle!(write_description, "write-description"))
+                        .child(toggle!(write_info_json, "write-info-json"))),
                     flat_group!(i18n::t("settings-sub-postprocessing"), |d: Div| d
-                        .child(toggle!(
-                            keep_original,
-                            "keep-original",
-                            i18n::t("pref-keep-original"),
-                            None
-                        ))
+                        .child(toggle!(keep_original, "keep-original"))
                         .child(choice!(
                             audio_quality,
                             "audio-quality",
-                            i18n::t("pref-audio-quality"),
-                            None,
                             ["0", "320k", "256k", "192k", "128k"]
                         ))
                         .child(choice!(
                             audio_codec,
                             "audio-codec",
-                            i18n::t("pref-audio-codec"),
-                            None,
                             ["Auto", "mp3", "aac", "opus", "flac", "vorbis"]
                         ))
                         .child(threads_row)),
@@ -1052,9 +837,9 @@ impl Screen {
             }
 
             SettingsPage::Tools => {
-                let conv_lbl = i18n::t("settings-tools-converter-enabled");
-                let cmp_lbl = i18n::t("settings-tools-compressor-enabled");
-                let term_lbl = i18n::t("settings-tools-terminal-enabled");
+                let conv_lbl = crate::settings_registry::label("tools-converter-enabled");
+                let cmp_lbl = crate::settings_registry::label("tools-compressor-enabled");
+                let term_lbl = crate::settings_registry::label("tools-terminal-enabled");
                 let cur_out = if prefs.converter.output_dir.as_os_str().is_empty() {
                     clipx_platform::default_converted_dir()
                         .display()
@@ -1128,11 +913,9 @@ impl Screen {
 
                 // Anchor 0: General · Anchor 1: Converter · Anchor 2: Compressor
                 // Anchor 3: Terminal · Anchor 4: Diagnostics
-                let term_autoscroll_lbl = i18n::t("pref-terminal-autoscroll");
+                let term_autoscroll_lbl = crate::settings_registry::label("term-autoscroll");
                 let term_autoscroll_row = Self::preference(
                     "term-autoscroll",
-                    term_autoscroll_lbl.clone(),
-                    None,
                     prefs.terminal.auto_scroll != defaults.terminal.auto_scroll,
                     gpui_component::switch::Switch::new("switch-term-autoscroll")
                         .checked(prefs.terminal.auto_scroll)
@@ -1147,11 +930,9 @@ impl Screen {
                     cx,
                     |s, _, _| s.prefs.terminal.auto_scroll = true,
                 );
-                let term_wrap_lbl = i18n::t("pref-terminal-wordwrap");
+                let term_wrap_lbl = crate::settings_registry::label("term-wordwrap");
                 let term_wrap_row = Self::preference(
                     "term-wordwrap",
-                    term_wrap_lbl.clone(),
-                    None,
                     prefs.terminal.word_wrap != defaults.terminal.word_wrap,
                     gpui_component::switch::Switch::new("switch-term-wrap")
                         .checked(prefs.terminal.word_wrap)
@@ -1169,8 +950,6 @@ impl Screen {
                 let scrollback_vals = [2000usize, 5000, 10_000, 25_000, 50_000];
                 let term_scrollback_row = Self::preference(
                     "term-scrollback",
-                    i18n::t("pref-terminal-scrollback"),
-                    None,
                     prefs.terminal.scrollback_limit != defaults.terminal.scrollback_limit,
                     choices(
                         "term-scrollback",
@@ -1189,11 +968,9 @@ impl Screen {
                     cx,
                     |s, _, _| s.prefs.terminal.scrollback_limit = 10_000,
                 );
-                let term_preserve_lbl = i18n::t("pref-terminal-preserve");
+                let term_preserve_lbl = crate::settings_registry::label("term-preserve");
                 let term_preserve_row = Self::preference(
                     "term-preserve",
-                    term_preserve_lbl.clone(),
-                    None,
                     prefs.terminal.preserve_session_logs != defaults.terminal.preserve_session_logs,
                     gpui_component::switch::Switch::new("switch-term-preserve")
                         .checked(prefs.terminal.preserve_session_logs)
@@ -1210,8 +987,6 @@ impl Screen {
                 );
                 let term_font_row = Self::preference(
                     "term-font-size",
-                    i18n::t("pref-terminal-font-size"),
-                    None,
                     prefs.terminal.font_size != defaults.terminal.font_size,
                     choices(
                         "term-font-size",
@@ -1233,8 +1008,6 @@ impl Screen {
                     flat_group!(i18n::t("settings-sub-tools-general"), |d: Div| d
                         .child(Self::preference(
                             "tools-converter-enabled",
-                            conv_lbl.clone(),
-                            Some(i18n::t("settings-tools-converter-enabled-desc")),
                             prefs.converter.enabled != defaults.converter.enabled,
                             gpui_component::switch::Switch::new("switch-tools-converter")
                                 .checked(prefs.converter.enabled)
@@ -1254,8 +1027,6 @@ impl Screen {
                         ))
                         .child(Self::preference(
                             "tools-compressor-enabled",
-                            cmp_lbl.clone(),
-                            Some(i18n::t("settings-tools-compressor-enabled-desc")),
                             prefs.compressor.enabled != defaults.compressor.enabled,
                             gpui_component::switch::Switch::new("switch-tools-compressor")
                                 .checked(prefs.compressor.enabled)
@@ -1275,8 +1046,6 @@ impl Screen {
                         ))
                         .child(Self::preference(
                             "tools-terminal-enabled",
-                            term_lbl.clone(),
-                            Some(i18n::t("settings-tools-terminal-enabled-desc")),
                             prefs.terminal.show_in_sidebar != defaults.terminal.show_in_sidebar,
                             gpui_component::switch::Switch::new("switch-tools-terminal")
                                 .checked(prefs.terminal.show_in_sidebar)
@@ -1296,8 +1065,6 @@ impl Screen {
                         ))
                         .child(Self::preference(
                             "tools-accel",
-                            i18n::t("settings-tools-accel"),
-                            Some(i18n::t("settings-tools-accel-desc")),
                             prefs.converter.accel_mode != defaults.converter.accel_mode,
                             accel_dd,
                             p,
@@ -1319,8 +1086,6 @@ impl Screen {
                         ))
                         .child(Self::preference(
                             "tools-max-concurrent",
-                            i18n::t("settings-tools-max-concurrent"),
-                            Some(i18n::t("settings-tools-max-concurrent-desc")),
                             prefs.converter.max_concurrent != defaults.converter.max_concurrent,
                             max_dd,
                             p,
@@ -1343,8 +1108,6 @@ impl Screen {
                         d.child(
                         Self::preference(
                             "tools-output-dir",
-                            i18n::t("settings-tools-output-dir"),
-                            Some(i18n::t("settings-tools-output-dir-desc")),
                             !prefs.converter.output_dir.as_os_str().is_empty(),
                             row()
                                 .gap(px(6.))
@@ -1353,7 +1116,7 @@ impl Screen {
                                     div()
                                         .max_w(px(220.))
                                         .px(px(8.))
-                                        .h(px(30.))
+                                        .h(rem_px(30.))
                                         .rounded(px(6.))
                                         .border_1()
                                         .border_color(p.line)
@@ -1366,9 +1129,8 @@ impl Screen {
                                     "tip-tools-browse-out",
                                     i18n::t("tip-choose-folder"),
                                     Button::new("tools-browse-out")
-                                        .small()
+.icon_box(30., 15.)
                                         .outline()
-                                        .size(px(30.))
                                         .flex_shrink_0()
                                         .rounded(px(7.))
                                         .icon(icon("folder-open").size(px(15.)))
@@ -1423,8 +1185,6 @@ impl Screen {
                         d.child(
                         Self::preference(
                             "tools-cmp-output-dir",
-                            i18n::t("settings-tools-cmp-output-dir"),
-                            Some(i18n::t("settings-tools-cmp-output-dir-desc")),
                             !prefs.compressor.output_dir.as_os_str().is_empty(),
                             row()
                                 .gap(px(6.))
@@ -1433,7 +1193,7 @@ impl Screen {
                                     div()
                                         .max_w(px(220.))
                                         .px(px(8.))
-                                        .h(px(30.))
+                                        .h(rem_px(30.))
                                         .rounded(px(6.))
                                         .border_1()
                                         .border_color(p.line)
@@ -1446,9 +1206,8 @@ impl Screen {
                                     "tip-tools-browse-cmp-out",
                                     i18n::t("tip-choose-folder"),
                                     Button::new("tools-browse-cmp-out")
-                                        .small()
+.icon_box(30., 15.)
                                         .outline()
-                                        .size(px(30.))
                                         .flex_shrink_0()
                                         .rounded(px(7.))
                                         .icon(icon("folder-open").size(px(15.)))
@@ -1501,30 +1260,17 @@ impl Screen {
                     )
                     }),
                     flat_group!(i18n::t("settings-sub-terminal"), |d: Div| d
-                        .child(toggle!(
-                            verbose_logging,
-                            "verbose-logging",
-                            i18n::t("pref-verbose"),
-                            Some(i18n::t("pref-verbose-info"))
-                        ))
+                        .child(toggle!(verbose_logging, "verbose-logging"))
                         .child(term_autoscroll_row)
                         .child(term_wrap_row)
                         .child(term_scrollback_row)
                         .child(term_preserve_row)
                         .child(term_font_row)),
                     flat_group!(i18n::t("settings-sub-tools-diagnostics"), |d: Div| d
-                        .child(preference!(
-                            binaries,
-                            "binaries",
-                            i18n::t("pref-folder"),
-                            None,
-                            self.path(2, p, cx)
-                        ))
+                        .child(preference!(binaries, "binaries", self.path(2, p, cx)))
                         .child(preference!(
                             ytdlp_path,
                             "ytdlp-path",
-                            i18n::t("pref-ytdlp-path"),
-                            None,
                             self.tool_path_control(
                                 0,
                                 &prefs.ytdlp_path,
@@ -1536,8 +1282,6 @@ impl Screen {
                         .child(preference!(
                             ffmpeg_path,
                             "ffmpeg-path",
-                            i18n::t("pref-ffmpeg-path"),
-                            None,
                             self.tool_path_control(
                                 1,
                                 &prefs.ffmpeg_path,
@@ -1549,8 +1293,6 @@ impl Screen {
                         .child(preference!(
                             ffprobe_path,
                             "ffprobe-path",
-                            i18n::t("pref-ffprobe-path"),
-                            None,
                             self.tool_path_control(
                                 2,
                                 &prefs.ffprobe_path,
@@ -1684,17 +1426,14 @@ impl Screen {
                         )
                     });
                 let can_auto_install = install_mode.can_auto_install();
-                let reduce = self.prefs.reduce || cx.reduce_motion();
                 let active_ops = self.active_operations_count();
                 let mono = mono_font(cx);
 
                 macro_rules! update_toggle {
-                    ($field:ident, $id:literal, $label_key:literal, $info_key:literal) => {{
-                        let lbl = i18n::t($label_key);
+                    ($field:ident, $id:literal) => {{
+                        let lbl = crate::settings_registry::label($id);
                         Self::preference(
                             $id,
-                            lbl.clone(),
-                            Some(i18n::t($info_key)),
                             prefs.updates.$field != defaults.updates.$field,
                             Switch::new(concat!("switch-", $id))
                                 .checked(prefs.updates.$field)
@@ -1730,33 +1469,16 @@ impl Screen {
                     }};
                 }
 
-                let auto_check_row = update_toggle!(
-                    auto_check,
-                    "auto-check-updates",
-                    "pref-auto-check-updates",
-                    "pref-auto-check-updates-info"
-                );
-                let auto_download_row = update_toggle!(
-                    auto_download,
-                    "auto-download-updates",
-                    "pref-auto-download-updates",
-                    "pref-auto-download-updates-info"
-                );
-                let auto_install_row = update_toggle!(
-                    auto_install,
-                    "auto-install-updates",
-                    "pref-auto-install-updates",
-                    "pref-auto-install-updates-info"
-                );
+                let auto_check_row = update_toggle!(auto_check, "auto-check-updates");
+                let auto_download_row = update_toggle!(auto_download, "auto-download-updates");
+                let auto_install_row = update_toggle!(auto_install, "auto-install-updates");
 
                 let current_version_row = Self::preference(
                     "current-version",
-                    i18n::t("pref-current-version"),
-                    None,
                     false,
                     div()
                         .font_family(mono.clone())
-                        .text_size(px(SECONDARY))
+                        .text_size(rem_px(SECONDARY))
                         .text_color(p.text)
                         .child(installed_ver),
                     p,
@@ -1766,15 +1488,13 @@ impl Screen {
 
                 let channel_row = Self::preference(
                     "release-channel",
-                    i18n::t("pref-release-channel"),
-                    None,
                     false,
                     div()
                         .px(px(8.))
                         .py(px(2.))
                         .rounded_full()
                         .bg(p.accent.opacity(0.12))
-                        .text_size(px(11.5))
+                        .text_size(rem_px(11.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.accent)
                         .child(i18n::t("pref-release-channel-stable")),
@@ -1961,9 +1681,8 @@ impl Screen {
                         .into_any_element(),
                 };
 
-                let check_updates_row = Self::preference(
+                let check_updates_row = Self::preference_with_info(
                     "check-updates",
-                    i18n::t("pref-check-app-updates"),
                     Some(check_status_desc),
                     false,
                     action_btn,
@@ -1979,22 +1698,20 @@ impl Screen {
                         let frac = total
                             .filter(|&t| t > 0)
                             .map(|t| (*downloaded as f64 / t as f64).clamp(0.0, 1.0) as f32);
-                        Some(div().px_4().pb_3().child(crate::design::clipx_progress_bar(
-                            "settings-update-dl-bar",
-                            frac,
-                            p,
-                            reduce,
-                        )))
+                        Some(
+                            div()
+                                .px_4()
+                                .pb_3()
+                                .child(crate::design::clipx_progress_bar(frac, p)),
+                        )
                     }
                     clipx_updater::UpdateState::Verifying { .. }
-                    | clipx_updater::UpdateState::Installing { .. } => {
-                        Some(div().px_4().pb_3().child(crate::design::clipx_progress_bar(
-                            "settings-update-verify-bar",
-                            None,
-                            p,
-                            reduce,
-                        )))
-                    }
+                    | clipx_updater::UpdateState::Installing { .. } => Some(
+                        div()
+                            .px_4()
+                            .pb_3()
+                            .child(crate::design::clipx_progress_bar(None, p)),
+                    ),
                     clipx_updater::UpdateState::ReadyToInstall { .. } if active_ops > 0 => Some(
                         div().px_4().pb_3().child(
                             caption(
@@ -2027,10 +1744,8 @@ impl Screen {
 
                 let last_checked_row = Self::preference(
                     "last-checked",
-                    i18n::t("pref-last-checked"),
-                    None,
                     false,
-                    div().text_size(px(SECONDARY)).text_color(p.dim).child(
+                    div().text_size(rem_px(SECONDARY)).text_color(p.dim).child(
                         crate::updater_ui::format_last_checked(prefs.updates.last_checked),
                     ),
                     p,
@@ -2055,8 +1770,6 @@ impl Screen {
                         #[cfg(debug_assertions)]
                         let d = d.child(Self::preference(
                             "preview-update-dialog",
-                            i18n::t("pref-preview-update-dialog"),
-                            Some(i18n::t("pref-preview-update-dialog-info")),
                             false,
                             Button::new("btn-preview-update-dialog")
                                 .small()

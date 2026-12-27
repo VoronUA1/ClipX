@@ -252,3 +252,200 @@ impl OutputFormat {
         }
     }
 }
+
+/// Local file extensions ClipX accepts as **video** input (Converter, Compressor, and any
+/// other local media import). Single source of truth: never duplicate this list in callers.
+pub const SUPPORTED_VIDEO_INPUT_EXTENSIONS: &[&str] = &[
+    "mp4", "m4v", "mkv", "webm", "mov", "avi", "flv", "f4v", "wmv", "asf", "mpg", "mpeg", "m2v",
+    "ts", "mts", "m2ts", "3gp", "3g2", "ogv", "vob", "mxf",
+];
+
+/// Local file extensions ClipX accepts as **audio** input.
+pub const SUPPORTED_AUDIO_INPUT_EXTENSIONS: &[&str] = &[
+    "mp3", "wav", "flac", "aac", "m4a", "m4b", "ogg", "oga", "opus", "wma", "aiff", "aif", "alac",
+    "ape", "wv", "mka", "ac3", "eac3", "dts", "amr", "caf", "mp2",
+];
+
+/// Why a local file was refused by [`check_media_input`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaInputRejection {
+    /// A still or animated image (SVG, PNG, JPEG, WebP, GIF, BMP, ICO, TIFF, AVIF, ...).
+    Image,
+    /// Any other extension (or none) that is not a supported video/audio format.
+    Unsupported,
+}
+
+const IMAGE_EXTENSIONS: &[&str] = &[
+    "svg", "svgz", "png", "apng", "jpg", "jpeg", "jpe", "jfif", "pjpeg", "pjp", "webp", "gif",
+    "bmp", "dib", "ico", "cur", "tif", "tiff", "avif", "heic", "heif", "jxl", "psd", "tga", "xcf",
+    "raw", "dng", "cr2", "nef", "arw",
+];
+
+impl MediaInputRejection {
+    /// Localized, user-facing message explaining why `path` was refused.
+    pub fn message(self, path: &std::path::Path) -> String {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let key = match self {
+            Self::Image => "media-input-rejected-image",
+            Self::Unsupported => "media-input-rejected-unsupported",
+        };
+        clipx_core::i18n::t_args(key, &[("file", name.into())])
+    }
+}
+
+/// Localized notice for the files refused by one intake action, or `None` if all were accepted.
+pub fn media_input_rejection_notice(rejected: &[std::path::PathBuf]) -> Option<String> {
+    match rejected {
+        [] => None,
+        [one] => Some(
+            check_media_input(one)
+                .err()
+                .unwrap_or(MediaInputRejection::Unsupported)
+                .message(one),
+        ),
+        many => Some(clipx_core::i18n::t_args(
+            "media-input-rejected-many",
+            &[("count", many.len().into())],
+        )),
+    }
+}
+
+fn lower_ext(path: &std::path::Path) -> Option<String> {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.trim().to_ascii_lowercase())
+        .filter(|e| !e.is_empty())
+}
+
+/// Validates that `path` names a supported local video or audio file, purely by extension
+/// (no I/O). Used by every user-facing local media intake: file pickers, drag-and-drop, and
+/// "send to Converter/Compressor". Internal asset loading (thumbnails, covers, icons, logos)
+/// never goes through this check.
+pub fn check_media_input(path: &std::path::Path) -> Result<MediaCategory, MediaInputRejection> {
+    let Some(ext) = lower_ext(path) else {
+        return Err(MediaInputRejection::Unsupported);
+    };
+    if SUPPORTED_VIDEO_INPUT_EXTENSIONS.contains(&ext.as_str()) {
+        Ok(MediaCategory::Video)
+    } else if SUPPORTED_AUDIO_INPUT_EXTENSIONS.contains(&ext.as_str()) {
+        Ok(MediaCategory::Audio)
+    } else if IMAGE_EXTENSIONS.contains(&ext.as_str()) {
+        Err(MediaInputRejection::Image)
+    } else {
+        Err(MediaInputRejection::Unsupported)
+    }
+}
+
+pub fn is_supported_media_input(path: &std::path::Path) -> bool {
+    check_media_input(path).is_ok()
+}
+
+/// Splits candidate paths into accepted media inputs and rejected files, preserving order.
+pub fn partition_media_inputs(
+    paths: impl IntoIterator<Item = std::path::PathBuf>,
+) -> (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>) {
+    paths.into_iter().partition(|p| is_supported_media_input(p))
+}
+
+#[cfg(test)]
+mod media_input_tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn accepts_supported_video_and_audio_case_insensitively() {
+        for f in ["a.mp4", "b.MKV", "c.WebM", "d.mov", "e.ts", "dir.v2/f.m4v"] {
+            assert_eq!(
+                check_media_input(Path::new(f)),
+                Ok(MediaCategory::Video),
+                "{f}"
+            );
+        }
+        for f in ["a.mp3", "b.FLAC", "c.m4a", "d.opus", "e.Wav", "f.ogg"] {
+            assert_eq!(
+                check_media_input(Path::new(f)),
+                Ok(MediaCategory::Audio),
+                "{f}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_every_image_format_including_animated_ones() {
+        for f in [
+            "logo.svg", "a.png", "b.jpg", "c.JPEG", "d.webp", "e.gif", "f.bmp", "g.ico", "h.tif",
+            "i.TIFF", "j.avif",
+        ] {
+            assert_eq!(
+                check_media_input(Path::new(f)),
+                Err(MediaInputRejection::Image),
+                "{f}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_or_missing_extensions() {
+        for f in ["notes.txt", "archive.zip", "noext", ".mp4", "trailing."] {
+            assert_eq!(
+                check_media_input(Path::new(f)),
+                Err(MediaInputRejection::Unsupported),
+                "{f}"
+            );
+        }
+    }
+
+    #[test]
+    fn partition_keeps_order_and_separates_rejected_files() {
+        let (ok, bad) = partition_media_inputs(vec![
+            PathBuf::from("/m/clip.mp4"),
+            PathBuf::from("/m/cover.png"),
+            PathBuf::from("/m/song.mp3"),
+            PathBuf::from("/m/icon.svg"),
+        ]);
+        assert_eq!(
+            ok,
+            vec![PathBuf::from("/m/clip.mp4"), PathBuf::from("/m/song.mp3")]
+        );
+        assert_eq!(
+            bad,
+            vec![PathBuf::from("/m/cover.png"), PathBuf::from("/m/icon.svg")]
+        );
+    }
+
+    #[test]
+    fn rejection_notice_names_single_file_and_counts_many() {
+        assert_eq!(media_input_rejection_notice(&[]), None);
+        let one = media_input_rejection_notice(&[PathBuf::from("/x/cover.png")]).unwrap();
+        assert!(one.contains("cover.png"), "{one}");
+        let many = media_input_rejection_notice(&[
+            PathBuf::from("/x/a.png"),
+            PathBuf::from("/x/b.txt"),
+            PathBuf::from("/x/c.svg"),
+        ])
+        .unwrap();
+        assert!(many.contains('3'), "{many}");
+    }
+
+    #[test]
+    fn output_formats_and_input_lists_stay_consistent() {
+        for f in OutputFormat::VIDEO.iter().chain(OutputFormat::AUDIO.iter()) {
+            assert!(
+                is_supported_media_input(Path::new(&format!("x.{}", f.ext()))),
+                "{f:?} output must be re-importable"
+            );
+        }
+        for ext in SUPPORTED_VIDEO_INPUT_EXTENSIONS
+            .iter()
+            .chain(SUPPORTED_AUDIO_INPUT_EXTENSIONS)
+        {
+            assert!(
+                !IMAGE_EXTENSIONS.contains(ext),
+                "{ext} listed as both media and image"
+            );
+        }
+    }
+}

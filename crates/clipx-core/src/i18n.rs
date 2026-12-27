@@ -226,6 +226,11 @@ fn format_in_locale(locale: Locale, key: &str, args: Option<&FluentArgs<'_>>) ->
     Some(value.into_owned())
 }
 
+/// Translates `key` in a specific locale (no fallback); used to index both languages.
+pub fn t_in(locale: Locale, key: &str) -> String {
+    format_in_locale(locale, key, None).unwrap_or_default()
+}
+
 /// Translates `key` in the active locale, falling back to `en-US` if missing.
 pub fn t(key: &str) -> String {
     let locale = current_locale();

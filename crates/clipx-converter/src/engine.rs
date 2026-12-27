@@ -825,6 +825,11 @@ pub fn start(
                                 if existing_paths.contains(&path) {
                                     continue;
                                 }
+                                // Defense in depth: only video/audio may enter, whatever the caller.
+                                if let Err(reason) = clipx_media::check_media_input(&path) {
+                                    let _ = ev_tx.try_send(ConverterEvent::Error(reason.message(&path)));
+                                    continue;
+                                }
                                 match probe_media(&state.settings.binaries, &state.settings.ffprobe_path, &path).await {
                                     Ok(info) => {
                                         let needs_thumb = info.has_video || info.has_attached_pic;

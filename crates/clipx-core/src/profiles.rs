@@ -458,6 +458,89 @@ pub fn resolve_download_destination(
     Ok((base_root, effective))
 }
 
+/// Root folder a download profile uses when no per-operation override is chosen.
+/// Mirrors the base-folder priority of [`resolve_download_destination`] without the
+/// manual override: the profile's custom folder (errors if empty), then the global
+/// default folder, then the platform fallback.
+pub fn profile_default_root(
+    prefs: &Settings,
+    profile: &DownloadProfile,
+    default_fallback: &std::path::Path,
+) -> Result<PathBuf, DestinationError> {
+    if !profile.use_default_folder {
+        if profile.custom_folder.as_os_str().is_empty() {
+            return Err(DestinationError::EmptyCustomFolder);
+        }
+        return Ok(profile.custom_folder.clone());
+    }
+    if !prefs.folder.as_os_str().is_empty() {
+        Ok(prefs.folder.clone())
+    } else if !default_fallback.as_os_str().is_empty() {
+        Ok(default_fallback.to_path_buf())
+    } else {
+        Err(DestinationError::EmptyDefaultFolder)
+    }
+}
+
+/// Per-operation destination selected in the New Download window (Smart, Custom, Batch).
+/// Lives only in the window state: it never modifies a profile or the global settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum DestinationChoice {
+    /// Use the selected profile's default destination.
+    #[default]
+    ProfileDefault,
+    /// Use a folder picked for this operation only.
+    Custom(PathBuf),
+}
+
+impl DestinationChoice {
+    /// Builds a choice from a stored folder, treating an empty path as the profile default.
+    pub fn from_folder(folder: &std::path::Path) -> Self {
+        if folder.as_os_str().is_empty() {
+            Self::ProfileDefault
+        } else {
+            Self::Custom(folder.to_path_buf())
+        }
+    }
+
+    /// The manual override folder, if one was picked for this operation.
+    pub fn custom_folder(&self) -> Option<&std::path::Path> {
+        match self {
+            Self::ProfileDefault => None,
+            Self::Custom(p) if p.as_os_str().is_empty() => None,
+            Self::Custom(p) => Some(p.as_path()),
+        }
+    }
+
+    pub fn is_custom(&self) -> bool {
+        self.custom_folder().is_some()
+    }
+
+    /// Effective root folder for this operation (before media-type organization).
+    pub fn effective_root(
+        &self,
+        prefs: &Settings,
+        profile: &DownloadProfile,
+        default_fallback: &std::path::Path,
+    ) -> Result<PathBuf, DestinationError> {
+        match self.custom_folder() {
+            Some(p) => Ok(p.to_path_buf()),
+            None => profile_default_root(prefs, profile, default_fallback),
+        }
+    }
+
+    /// Returns a temporary copy of `profile` that targets this operation's override folder.
+    /// The original profile (and therefore the persisted settings) is left untouched.
+    pub fn apply_to_profile(&self, profile: &DownloadProfile) -> DownloadProfile {
+        let mut out = profile.clone();
+        if let Some(p) = self.custom_folder() {
+            out.use_default_folder = false;
+            out.custom_folder = p.to_path_buf();
+        }
+        out
+    }
+}
+
 /// Generates a stable unique custom profile ID.
 pub fn new_custom_profile_id(existing: &[DownloadProfile]) -> String {
     let nanos = std::time::SystemTime::now()
@@ -648,6 +731,75 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn destination_choice_overrides_only_the_current_operation() {
+        let fallback = std::path::Path::new("/fallback/ClipX");
+        let mut prefs = Settings {
+            folder: PathBuf::from("/global"),
+            ..Default::default()
+        };
+        let default_prof = DownloadProfile {
+            use_default_folder: true,
+            ..Default::default()
+        };
+        let custom_prof = DownloadProfile {
+            use_default_folder: false,
+            custom_folder: PathBuf::from("/profile/custom"),
+            ..Default::default()
+        };
+
+        // Profile default follows the profile's own folder, then the global folder.
+        let def = DestinationChoice::ProfileDefault;
+        assert!(!def.is_custom());
+        assert_eq!(
+            def.effective_root(&prefs, &default_prof, fallback),
+            Ok(PathBuf::from("/global"))
+        );
+        assert_eq!(
+            def.effective_root(&prefs, &custom_prof, fallback),
+            Ok(PathBuf::from("/profile/custom"))
+        );
+        prefs.folder = PathBuf::new();
+        assert_eq!(
+            def.effective_root(&prefs, &default_prof, fallback),
+            Ok(fallback.to_path_buf())
+        );
+
+        // A per-operation custom folder always wins and never mutates the profile.
+        let picked = DestinationChoice::Custom(PathBuf::from("/picked"));
+        assert!(picked.is_custom());
+        assert_eq!(
+            picked.effective_root(&prefs, &custom_prof, fallback),
+            Ok(PathBuf::from("/picked"))
+        );
+        let temp = picked.apply_to_profile(&default_prof);
+        assert!(!temp.use_default_folder);
+        assert_eq!(temp.custom_folder, PathBuf::from("/picked"));
+        assert!(default_prof.use_default_folder);
+        assert!(default_prof.custom_folder.as_os_str().is_empty());
+        assert_eq!(def.apply_to_profile(&custom_prof), custom_prof);
+
+        // Empty folders mean "profile default"; a misconfigured profile stays an error.
+        assert_eq!(
+            DestinationChoice::from_folder(std::path::Path::new("")),
+            DestinationChoice::ProfileDefault
+        );
+        assert!(!DestinationChoice::Custom(PathBuf::new()).is_custom());
+        let broken = DownloadProfile {
+            use_default_folder: false,
+            custom_folder: PathBuf::new(),
+            ..Default::default()
+        };
+        assert_eq!(
+            def.effective_root(&prefs, &broken, fallback),
+            Err(DestinationError::EmptyCustomFolder)
+        );
+        assert_eq!(
+            picked.effective_root(&prefs, &broken, fallback),
+            Ok(PathBuf::from("/picked"))
+        );
+    }
 
     #[test]
     fn builtin_profiles_cover_all_six_presets_and_sanitize_audio() {

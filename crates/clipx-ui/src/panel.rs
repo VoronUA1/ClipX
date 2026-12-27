@@ -17,7 +17,7 @@ pub(crate) fn settings_section_header(
         .child(
             div()
                 .font_family(secondary_font(cx))
-                .text_size(px(12.5))
+                .text_size(rem_px(12.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text_secondary)
                 .child(title),
@@ -61,7 +61,7 @@ pub(crate) fn settings_breadcrumb(trail: Vec<SharedString>, p: Palette, cx: &App
         .gap(px(6.))
         .items_center()
         .font_family(primary_font(cx))
-        .text_size(px(13.));
+        .text_size(rem_px(13.));
     for (ix, segment) in trail.into_iter().enumerate() {
         let is_last = ix + 1 == len;
         if ix > 0 {
@@ -248,10 +248,22 @@ impl Screen {
                 .on_click(cx.listener(move |s, _, w, cx| s.file_picker(kind, w, cx))),
             ))
     }
-    #[allow(clippy::too_many_arguments)]
+    /// A Settings row whose name and description come from the search registry.
     pub(crate) fn preference(
         id: &'static str,
-        label: impl Into<SharedString>,
+        changed: bool,
+        control: impl IntoElement,
+        p: Palette,
+        cx: &Context<Self>,
+        reset: impl Fn(&mut Screen, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Div {
+        let info = crate::settings_registry::info(id);
+        Self::preference_with_info(id, info, changed, control, p, cx, reset)
+    }
+    /// Same as [`Self::preference`] for rows whose description reflects live state.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn preference_with_info(
+        id: &'static str,
         info: Option<String>,
         changed: bool,
         control: impl IntoElement,
@@ -259,13 +271,14 @@ impl Screen {
         cx: &Context<Self>,
         reset: impl Fn(&mut Screen, &mut Window, &mut Context<Self>) + 'static,
     ) -> Div {
+        let label = crate::settings_registry::label(id);
         let label: SharedString = label.into();
         let reset_tip = i18n::t("action-reset-default");
-        let desc_text = info.clone();
-        row()
+        let desc_text = info;
+        let content = row()
             .w_full()
             .min_w_0()
-            .min_h(px(48.))
+            .min_h(rem_px(48.))
             .px_4()
             .py(px(11.))
             .flex_wrap()
@@ -289,7 +302,7 @@ impl Screen {
                             .child(
                                 div()
                                     .min_w_0()
-                                    .text_size(px(BODY))
+                                    .text_size(rem_px(BODY))
                                     .text_color(p.text)
                                     .whitespace_normal()
                                     .child(label),
@@ -326,14 +339,15 @@ impl Screen {
                                 .w_full()
                                 .min_w_0()
                                 .font_family(secondary_font(cx))
-                                .text_size(px(11.5))
+                                .text_size(rem_px(11.5))
                                 .text_color(p.dim)
                                 .whitespace_normal()
                                 .child(desc),
                         )
                     }),
             )
-            .child(div().flex_shrink_0().max_w_full().child(control))
+            .child(div().flex_shrink_0().max_w_full().child(control));
+        crate::settings_registry::highlight_row(content, id, p, cx)
     }
     pub(crate) fn accent_control(&self, p: Palette, cx: &Context<Self>) -> Div {
         let raw = self.accent_input.read(cx).value().to_string();
@@ -344,7 +358,7 @@ impl Screen {
             .when(invalid, |d| {
                 d.child(
                     caption(i18n::t("pref-accent-invalid"), p)
-                        .text_size(px(11.))
+                        .text_size(rem_px(11.))
                         .text_color(p.bad),
                 )
             })
@@ -433,41 +447,17 @@ impl Screen {
             .mb_2()
             .rounded(px(10.))
             .bg(p.rail)
-            .child(
-                img("clipx.svg")
-                    .w(px(68.))
-                    .h(px(68.))
-                    .mb_2()
-                    .object_fit(ObjectFit::Contain)
-                    .with_fallback(move || {
-                        static LOGGED: std::sync::Once = std::sync::Once::new();
-                        LOGGED.call_once(|| {
-                            eprintln!(
-                                "ClipX: failed to load or rasterize official logo assets/icons/app/clipx.svg"
-                            );
-                        });
-                        div()
-                            .w(px(68.))
-                            .h(px(68.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(p.text)
-                            .font_weight(FontWeight::BOLD)
-                            .child("ClipX")
-                            .into_any_element()
-                    }),
-            )
+            .child(crate::brand::animated_logo(72., self.prefs.reduce).mb_2())
             .child(
                 div()
-                    .text_size(px(20.))
+                    .text_size(rem_px(20.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(p.text)
                     .child(APP_NAME),
             )
             .child(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(rem_px(12.5))
                     .text_color(p.dim)
                     .child(version_line),
             )
@@ -561,7 +551,7 @@ impl Screen {
                                     .w(px(132.))
                                     .flex_shrink_0()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_size(px(13.))
+                                    .text_size(rem_px(13.))
                                     .text_color(p.text)
                                     .child(name),
                             )
@@ -596,7 +586,7 @@ impl Screen {
                     .child(
                         div()
                             .font_family(mono.clone())
-                            .text_size(px(12.))
+                            .text_size(rem_px(12.))
                             .text_color(p.text)
                             .truncate()
                             .child(v),
@@ -616,7 +606,7 @@ impl Screen {
             .child(
                 div()
                     .font_family(secondary_font(cx))
-                    .text_size(px(SECONDARY))
+                    .text_size(rem_px(SECONDARY))
                     .text_color(p.dim)
                     .whitespace_normal()
                     .child("ClipX desktop application · Local single-window workspace in Rust."),
@@ -624,15 +614,15 @@ impl Screen {
             .child(
                 div()
                     .font_family(secondary_font(cx))
-                    .text_size(px(SECONDARY))
+                    .text_size(rem_px(SECONDARY))
                     .text_color(p.dim)
                     .whitespace_normal()
-                    .child("Bundled fonts: JetBrains Mono (SIL OFL 1.1), Adwaita Mono, Noto Sans (SIL OFL 1.1), and Inter (SIL OFL 1.1) — licenses in assets/fonts/."),
+                    .child("Bundled fonts: JetBrains Mono (SIL OFL 1.1), Adwaita Mono, Noto Sans, Inter, Manrope, DM Sans, Plus Jakarta Sans, Source Sans 3, and IBM Plex Sans (all SIL OFL 1.1) — licenses in assets/fonts/."),
             )
             .child(
                 div()
                     .font_family(secondary_font(cx))
-                    .text_size(px(SECONDARY))
+                    .text_size(rem_px(SECONDARY))
                     .text_color(p.dim)
                     .whitespace_normal()
                     .child("Open-source ecosystem: Rust, GPUI, gpui-component, Lucide icons, Tokio, rusqlite, yt-dlp and FFmpeg."),
@@ -640,7 +630,7 @@ impl Screen {
             .child(
                 div()
                     .font_family(secondary_font(cx))
-                    .text_size(px(SECONDARY))
+                    .text_size(rem_px(SECONDARY))
                     .text_color(p.dim)
                     .whitespace_normal()
                     .child("License: MIT · Repository: https://github.com/vegecederi/ClipX"),

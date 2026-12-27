@@ -237,10 +237,9 @@ impl Screen {
         self.storage_spin_token = self.storage_spin_token.wrapping_add(1);
         let generation = self.storage_generation;
         let spin_token = self.storage_spin_token;
-        let reduce = self.prefs.reduce || cx.reduce_motion();
         self.storage_loading = true;
         self.storage_dirty = false;
-        self.storage_refresh_spin_active = !reduce;
+        self.storage_refresh_spin_active = true;
         self.storage_spin_started_at = Some(std::time::Instant::now());
 
         let data_dir = clipx_platform::directories().0;
@@ -272,8 +271,7 @@ impl Screen {
                 }
                 s.storage_snapshot = Some(snapshot);
                 s.storage_loading = false;
-                let cur_reduce = s.prefs.reduce || cx.reduce_motion();
-                if cur_reduce || !s.storage_refresh_spin_active {
+                if !s.storage_refresh_spin_active {
                     s.storage_refresh_spin_active = false;
                     s.storage_spin_started_at = None;
                     cx.notify();
@@ -313,18 +311,17 @@ impl Screen {
         let secondary = secondary_font(cx);
         let reduce = self.prefs.reduce || cx.reduce_motion();
         let loading = self.storage_loading;
-        let spinning = self.storage_refresh_spin_active && !reduce;
+        let spinning = self.storage_refresh_spin_active;
 
         let refresh_icon: AnyElement = if spinning {
-            icon("refresh-cw")
-                .size(px(13.))
-                .text_color(if loading { p.dim } else { p.text_secondary })
-                .with_animation(
-                    ("storage-refresh-spin", self.storage_spin_token as usize),
-                    Animation::new(Duration::from_millis(REFRESH_ROTATION_MS)).repeat(),
-                    |i, t| i.rotate(Radians(t * std::f32::consts::TAU)),
-                )
-                .into_any_element()
+            crate::motion::spinner(
+                icon("refresh-cw").size(px(13.)).text_color(if loading {
+                    p.dim
+                } else {
+                    p.text_secondary
+                }),
+                Duration::from_millis(REFRESH_ROTATION_MS),
+            )
         } else {
             icon("refresh-cw")
                 .size(px(13.))
@@ -333,7 +330,7 @@ impl Screen {
         };
         let refresh_btn = row()
             .id("storage-refresh-btn")
-            .h(px(28.))
+            .h(rem_px(28.))
             .px(px(10.))
             .gap(px(6.))
             .flex_shrink_0()
@@ -342,7 +339,7 @@ impl Screen {
             .border_1()
             .border_color(p.line)
             .bg(p.elevated)
-            .text_size(px(12.))
+            .text_size(rem_px(12.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(if loading { p.dim } else { p.text })
             .when(!loading, |r| {
@@ -397,7 +394,7 @@ impl Screen {
                     .child(
                         div()
                             .font_family(secondary.clone())
-                            .text_size(px(12.5))
+                            .text_size(rem_px(12.5))
                             .text_color(p.dim)
                             .child(i18n::t("storage-refreshing")),
                     ),
@@ -450,7 +447,7 @@ impl Screen {
             usage_card = usage_card.child(
                 row()
                     .w_full()
-                    .h(px(42.))
+                    .h(rem_px(42.))
                     .px(px(16.))
                     .gap(px(10.))
                     .items_center()
@@ -464,7 +461,7 @@ impl Screen {
                             .child(icon(glyph).size(px(14.)).text_color(p.dim).flex_shrink_0())
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(rem_px(13.))
                                     .text_color(p.text)
                                     .truncate()
                                     .child(i18n::t(key)),
@@ -474,7 +471,7 @@ impl Screen {
                         div()
                             .flex_shrink_0()
                             .font_family(mono.clone())
-                            .text_size(px(12.5))
+                            .text_size(rem_px(12.5))
                             .text_color(p.text_secondary)
                             .child(val_text),
                     ),
@@ -489,7 +486,7 @@ impl Screen {
         usage_card = usage_card.child(
             row()
                 .w_full()
-                .h(px(46.))
+                .h(rem_px(46.))
                 .px(px(16.))
                 .gap(px(10.))
                 .items_center()
@@ -509,7 +506,7 @@ impl Screen {
                         )
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(rem_px(13.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.text)
                                 .child(i18n::t("storage-usage-total")),
@@ -519,7 +516,7 @@ impl Screen {
                     div()
                         .flex_shrink_0()
                         .font_family(mono)
-                        .text_size(px(13.))
+                        .text_size(rem_px(13.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
                         .child(total_text),
@@ -541,12 +538,15 @@ impl Screen {
                 div()
                     .px(px(2.))
                     .font_family(secondary)
-                    .text_size(px(11.5))
+                    .text_size(rem_px(11.5))
                     .text_color(p.dim)
                     .child(i18n::t("storage-usage-note")),
             );
 
-        vec![disk_section, usage_section]
+        vec![
+            crate::settings_registry::highlight_row(disk_section, "storage-disk", p, cx),
+            crate::settings_registry::highlight_row(usage_section, "storage-usage", p, cx),
+        ]
     }
 }
 
@@ -564,7 +564,7 @@ fn render_volume_card(
         .small()
         .outline()
         .rounded(px(6.))
-        .h(px(28.))
+        .h(rem_px(28.))
         .px(px(10.))
         .flex_shrink_0()
         .icon(icon("folder-open").size(px(13.)))
@@ -654,8 +654,8 @@ fn render_volume_card(
                         )
                         .child(
                             div()
-                                .text_size(px(13.5))
-                                .line_height(px(18.))
+                                .text_size(rem_px(13.5))
+                                .line_height(rem_px(18.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.text)
                                 .truncate()
@@ -665,14 +665,14 @@ fn render_volume_card(
                             r.child(
                                 div()
                                     .flex_shrink_0()
-                                    .h(px(20.))
+                                    .h(rem_px(20.))
                                     .px(px(8.))
                                     .flex()
                                     .items_center()
                                     .rounded_full()
                                     .bg(p.accent.opacity(0.16))
-                                    .text_size(px(10.5))
-                                    .line_height(px(12.))
+                                    .text_size(rem_px(10.5))
+                                    .line_height(rem_px(12.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.accent)
                                     .child(i18n::t("storage-badge-global")),
@@ -682,14 +682,14 @@ fn render_volume_card(
                             r.child(
                                 div()
                                     .flex_shrink_0()
-                                    .h(px(20.))
+                                    .h(rem_px(20.))
                                     .px(px(8.))
                                     .flex()
                                     .items_center()
                                     .rounded_full()
                                     .bg(p.warn.opacity(0.16))
-                                    .text_size(px(10.5))
-                                    .line_height(px(12.))
+                                    .text_size(rem_px(10.5))
+                                    .line_height(rem_px(12.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.warn)
                                     .child(i18n::t("storage-read-only")),
@@ -700,8 +700,8 @@ fn render_volume_card(
                     div()
                         .flex_shrink_0()
                         .font_family(mono.clone())
-                        .text_size(px(12.5))
-                        .line_height(px(18.))
+                        .text_size(rem_px(12.5))
+                        .line_height(rem_px(18.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(if level == StorageBarLevel::Normal {
                             p.text_secondary
@@ -729,8 +729,8 @@ fn render_volume_card(
                         .child(
                             div()
                                 .font_family(mono.clone())
-                                .text_size(px(26.))
-                                .line_height(px(26.))
+                                .text_size(rem_px(26.))
+                                .line_height(rem_px(26.))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(p.text)
                                 .child(i18n::fmt_bytes(info.available_bytes)),
@@ -738,8 +738,8 @@ fn render_volume_card(
                         .child(
                             div()
                                 .font_family(secondary.clone())
-                                .text_size(px(13.))
-                                .line_height(px(13.))
+                                .text_size(rem_px(13.))
+                                .line_height(rem_px(13.))
                                 .pb(px(3.))
                                 .text_color(p.dim)
                                 .child(i18n::t("storage-available")),
@@ -760,8 +760,8 @@ fn render_volume_card(
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.5))
-                                    .line_height(px(14.))
+                                    .text_size(rem_px(11.5))
+                                    .line_height(rem_px(14.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(color)
                                     .child(msg),
@@ -796,7 +796,7 @@ fn render_volume_card(
                                 .child(
                                     div()
                                         .font_family(secondary.clone())
-                                        .text_size(px(11.5))
+                                        .text_size(rem_px(11.5))
                                         .text_color(p.dim)
                                         .child(format!(
                                             "{}: {}",
@@ -813,7 +813,7 @@ fn render_volume_card(
                                 .child(
                                     div()
                                         .font_family(secondary.clone())
-                                        .text_size(px(11.5))
+                                        .text_size(rem_px(11.5))
                                         .text_color(p.dim)
                                         .child(format!(
                                             "{}: {}",
@@ -826,7 +826,7 @@ fn render_volume_card(
                 .child(
                     div()
                         .font_family(mono.clone())
-                        .text_size(px(11.5))
+                        .text_size(rem_px(11.5))
                         .text_color(p.text_secondary)
                         .child(format!(
                             "{}: {}",
@@ -860,7 +860,7 @@ fn render_volume_card(
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(rem_px(13.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.text)
                                     .child(i18n::t(msg_key)),
@@ -869,7 +869,7 @@ fn render_volume_card(
                                 c.child(
                                     div()
                                         .font_family(secondary.clone())
-                                        .text_size(px(11.5))
+                                        .text_size(rem_px(11.5))
                                         .text_color(p.dim)
                                         .truncate()
                                         .child(label),
@@ -891,7 +891,7 @@ fn render_volume_card(
             c.child(
                 div()
                     .font_family(secondary.clone())
-                    .text_size(px(11.5))
+                    .text_size(rem_px(11.5))
                     .text_color(p.dim)
                     .truncate()
                     .child(label),
@@ -914,7 +914,7 @@ fn render_volume_card(
                     .min_w_0()
                     .truncate()
                     .font_family(mono)
-                    .text_size(px(11.5))
+                    .text_size(rem_px(11.5))
                     .text_color(p.dim)
                     .tooltip(crate::widgets::tooltip(path_tip))
                     .child(display_path),

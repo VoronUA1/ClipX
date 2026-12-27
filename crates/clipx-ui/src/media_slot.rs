@@ -76,7 +76,19 @@ pub(crate) struct MediaSlotStyle {
 }
 
 impl MediaSlotSize {
-    pub(crate) const fn style(self) -> MediaSlotStyle {
+    pub(crate) fn style(self) -> MediaSlotStyle {
+        // Rows grow with a larger UI font so their text lines are never clipped; the
+        // thumbnail keeps filling the row. Smaller fonts keep the standard geometry.
+        let base = self.base_style();
+        let grow = base.outer_height * (ui_scale().max(1.0) - 1.0);
+        MediaSlotStyle {
+            outer_height: base.outer_height + grow,
+            thumb_size: base.thumb_size + grow,
+            ..base
+        }
+    }
+
+    const fn base_style(self) -> MediaSlotStyle {
         match self {
             Self::Feature => MediaSlotStyle {
                 outer_height: 112.0,
@@ -267,17 +279,7 @@ pub(crate) fn thumbnail_play_overlay(
         let spinner = icon("loader-circle")
             .size(px(icon_sz))
             .text_color(gpui::white());
-        if !reduce {
-            spinner
-                .with_animation(
-                    (anim_id.0, anim_id.1.wrapping_add(1_000_000_000)),
-                    Animation::new(std::time::Duration::from_millis(800)).repeat(),
-                    |i, t| i.rotate(Radians(t * std::f32::consts::TAU)),
-                )
-                .into_any_element()
-        } else {
-            spinner.into_any_element()
-        }
+        crate::motion::spinner(spinner, std::time::Duration::from_millis(800))
     } else {
         icon(glyph)
             .size(px(icon_sz))

@@ -3,6 +3,7 @@ fn main() {
     {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("../../packaging/windows/clipx.ico");
+        res.set_icon_with_id("../../packaging/windows/tray.ico", "2");
         res.set("ProductName", "ClipX");
         res.set("FileDescription", "ClipX");
         res.set("LegalCopyright", "Copyright (c) 2026 vegecederi");
@@ -11,4 +12,5 @@ fn main() {
         }
     }
     println!("cargo:rerun-if-changed=../../packaging/windows/clipx.ico");
+    println!("cargo:rerun-if-changed=../../packaging/windows/tray.ico");
 }

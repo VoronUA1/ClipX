@@ -5,6 +5,7 @@ pub(crate) enum SettingsCategory {
     General,
     Appearance,
     ThemeSub,
+    LayoutSub,
     FontsSub,
     MetaSub,
     StatusBarSub,
@@ -55,6 +56,7 @@ impl SettingsCategory {
             Self::General => SettingsPage::General,
             Self::Appearance
             | Self::ThemeSub
+            | Self::LayoutSub
             | Self::FontsSub
             | Self::MetaSub
             | Self::StatusBarSub => SettingsPage::Appearance,
@@ -91,9 +93,10 @@ impl SettingsCategory {
     pub fn anchor_index(self) -> usize {
         match self {
             Self::Appearance | Self::ThemeSub => 0,
-            Self::FontsSub => 1,
-            Self::MetaSub => 2,
-            Self::StatusBarSub => 3,
+            Self::LayoutSub => 1,
+            Self::FontsSub => 2,
+            Self::MetaSub => 3,
+            Self::StatusBarSub => 4,
             Self::Downloads | Self::DownloadsGeneralSub => 0,
             Self::DownloadsProfilesSub => 1,
             Self::DownloadsMediaSub => 2,
@@ -120,8 +123,9 @@ impl SettingsCategory {
     pub fn from_page_anchor(page: SettingsPage, anchor: usize) -> Self {
         match (page, anchor) {
             (SettingsPage::Appearance, 0) => Self::ThemeSub,
-            (SettingsPage::Appearance, 1) => Self::FontsSub,
-            (SettingsPage::Appearance, 2) => Self::MetaSub,
+            (SettingsPage::Appearance, 1) => Self::LayoutSub,
+            (SettingsPage::Appearance, 2) => Self::FontsSub,
+            (SettingsPage::Appearance, 3) => Self::MetaSub,
             (SettingsPage::Appearance, _) => Self::StatusBarSub,
             (SettingsPage::Advanced, 0) => Self::BehaviorSub,
             (SettingsPage::Advanced, _) => Self::PostProcSub,
@@ -149,121 +153,60 @@ impl SettingsCategory {
     }
 
     pub fn label(self) -> String {
-        match self {
-            Self::General => i18n::t("settings-cat-general"),
-            Self::Appearance => i18n::t("settings-cat-appearance"),
-            Self::ThemeSub => i18n::t("settings-sub-theme"),
-            Self::FontsSub => i18n::t("settings-sub-fonts"),
-            Self::MetaSub => i18n::t("settings-sub-metadata"),
-            Self::StatusBarSub => i18n::t("settings-sub-statusbar"),
-            Self::Notifications => i18n::t("settings-cat-notifications"),
-            Self::Downloads => i18n::t("settings-cat-downloads"),
-            Self::DownloadsGeneralSub => i18n::t("settings-sub-downloads-general"),
-            Self::DownloadsProfilesSub => i18n::t("profile-section-profiles"),
-            Self::DownloadsMediaSub => i18n::t("profile-section-media"),
-            Self::DownloadsMetadataSub => i18n::t("profile-section-metadata"),
-            Self::DownloadsFileSub => i18n::t("profile-section-file"),
-            Self::DownloadsBehaviorSub => i18n::t("profile-section-behavior"),
-            Self::Storage => i18n::t("settings-cat-storage"),
-            Self::StorageDiskSpaceSub => i18n::t("settings-sub-storage-disk"),
-            Self::StorageUsageSub => i18n::t("settings-sub-storage-usage"),
-            Self::Network => i18n::t("settings-cat-network"),
-            Self::Advanced => i18n::t("settings-cat-advanced"),
-            Self::BehaviorSub => i18n::t("settings-sub-behavior"),
-            Self::PostProcSub => i18n::t("settings-sub-postprocessing"),
-            Self::Tools => i18n::t("settings-cat-tools"),
-            Self::ToolsGeneralSub => i18n::t("settings-sub-tools-general"),
-            Self::ToolsConverterSub => i18n::t("settings-sub-tools-converter"),
-            Self::ToolsCompressorSub => i18n::t("settings-sub-tools-compressor"),
-            Self::ToolsTerminalSub => i18n::t("settings-sub-terminal"),
-            Self::ToolsDiagnosticsSub => i18n::t("settings-sub-tools-diagnostics"),
-            Self::About => i18n::t("settings-cat-about"),
-            Self::AboutUpdatesSub => i18n::t("settings-section-updates"),
-            Self::AboutBuiltWithSub => i18n::t("about-built-with"),
-            Self::AboutBuildInfoSub => i18n::t("about-build-info"),
-            Self::AboutCreditsSub => i18n::t("about-project-credits"),
-        }
+        i18n::t(self.label_key())
     }
 
-    /// Additional EN/PT search terms reflecting where options actually live.
-    pub fn search_keywords(self) -> &'static str {
+    /// Top-level category owning this subcategory.
+    pub fn parent(self) -> Option<Self> {
+        let parent = match self.page() {
+            SettingsPage::Appearance => Self::Appearance,
+            SettingsPage::Downloads => Self::Downloads,
+            SettingsPage::Storage => Self::Storage,
+            SettingsPage::Advanced => Self::Advanced,
+            SettingsPage::Tools => Self::Tools,
+            SettingsPage::About => Self::About,
+            SettingsPage::General | SettingsPage::Notifications | SettingsPage::Network => {
+                return None;
+            }
+        };
+        (parent != self).then_some(parent)
+    }
+
+    pub fn label_key(self) -> &'static str {
         match self {
-            Self::General => "language idioma clipboard minimize double click enter",
-            Self::Appearance => {
-                "theme tema accent cor font fonte typography tipografia metadata status"
-            }
-            Self::ThemeSub => "theme tema accent cor color dark light reduce motion",
-            Self::FontsSub => {
-                "font fonte fonts fontes typography tipografia primary secondary primaria secundaria noto sans inter jetbrains adwaita"
-            }
-            Self::MetaSub => {
-                "metadata metadados icon icone icons icones media type tipo format resolution fps codecs bitrate size duration author platform date"
-            }
-            Self::StatusBarSub => "status bar barra sidebar speed velocidade",
-            Self::Notifications => "notifications notificacoes",
-            Self::Downloads => "downloads folder pasta limit retry organize profile perfil smart",
-            Self::DownloadsGeneralSub => {
-                "downloads general geral paste colar clipboard url link folder pasta limit retry auto organize behavior comportamento new novo"
-            }
-            Self::DownloadsProfilesSub => {
-                "smart download profile perfil profiles perfis active ativo manage gerenciar"
-            }
-            Self::DownloadsMediaSub => {
-                "media midia settings configuracoes format formato mp3 flac mp4 webm mkv resolution resolucao quality qualidade fps codec video audio bitrate"
-            }
-            Self::DownloadsMetadataSub => {
-                "metadata metadados post processing pos processamento embed incorporar thumbnail capa chapters capitulos subtitles legendas lang idioma"
-            }
-            Self::DownloadsFileSub => {
-                "file arquivo destination destino folder pasta organize organizar filename template modelo duplicate duplicados skip replace"
-            }
-            Self::DownloadsBehaviorSub => {
-                "download behavior comportamento priority prioridade fallback unavailable indisponivel playlist"
-            }
-            Self::Storage => {
-                "storage armazenamento disk disco space espaco volume usage uso cache temp"
-            }
-            Self::StorageDiskSpaceSub => {
-                "disk disco space espaco free livre used usado capacity capacidade volume external externo drive"
-            }
-            Self::StorageUsageSub => {
-                "storage armazenamento usage uso videos audio playlists other outros cache temporary temporarios total"
-            }
-            Self::Network => "network rede proxy speed timeout retries",
-            Self::Advanced => "advanced avancado behavior post processing",
-            Self::BehaviorSub => {
-                "behavior comportamento resume partial filenames embed metadata thumbnail subtitles"
-            }
-            Self::PostProcSub => "post processing ffmpeg audio quality codec threads",
-            Self::Tools => {
-                "tools ferramentas converter conversor compressor terminal diagnostics diagnostico"
-            }
-            Self::ToolsGeneralSub => {
-                "tools ferramentas general geral show exibir converter conversor compressor terminal sidebar acceleration aceleracao concurrent simultaneas"
-            }
-            Self::ToolsConverterSub => {
-                "converter conversor folder pasta output destino converted convertidas"
-            }
-            Self::ToolsCompressorSub => {
-                "compressor folder pasta output destino compressed comprimidas"
-            }
-            Self::ToolsTerminalSub => "terminal logs scrollback wrap auto scroll font verbose",
-            Self::ToolsDiagnosticsSub => {
-                "tools ferramentas diagnostics diagnostico ytdlp ffmpeg ffprobe default folder logs cache thumbnail update atualizar copy copiar"
-            }
-            Self::About => "about sobre version versao clipx",
-            Self::AboutUpdatesSub => {
-                "updates atualizacoes check verificar automatically automaticamente download baixar install instalar restart reiniciar channel canal stable estavel version versao last checked ultima verificacao preview"
-            }
-            Self::AboutBuiltWithSub => {
-                "built with desenvolvido rust gpui ytdlp ffmpeg tokio sqlite"
-            }
-            Self::AboutBuildInfoSub => {
-                "build information informacoes compilacao version versao arch commit os backend"
-            }
-            Self::AboutCreditsSub => {
-                "project credits projeto creditos license licenca mit fonts fontes github"
-            }
+            Self::General => "settings-cat-general",
+            Self::Appearance => "settings-cat-appearance",
+            Self::ThemeSub => "settings-sub-theme",
+            Self::LayoutSub => "settings-sub-layout",
+            Self::FontsSub => "settings-sub-fonts",
+            Self::MetaSub => "settings-sub-metadata",
+            Self::StatusBarSub => "settings-sub-statusbar",
+            Self::Notifications => "settings-cat-notifications",
+            Self::Downloads => "settings-cat-downloads",
+            Self::DownloadsGeneralSub => "settings-sub-downloads-general",
+            Self::DownloadsProfilesSub => "profile-section-profiles",
+            Self::DownloadsMediaSub => "profile-section-media",
+            Self::DownloadsMetadataSub => "profile-section-metadata",
+            Self::DownloadsFileSub => "profile-section-file",
+            Self::DownloadsBehaviorSub => "profile-section-behavior",
+            Self::Storage => "settings-cat-storage",
+            Self::StorageDiskSpaceSub => "settings-sub-storage-disk",
+            Self::StorageUsageSub => "settings-sub-storage-usage",
+            Self::Network => "settings-cat-network",
+            Self::Advanced => "settings-cat-advanced",
+            Self::BehaviorSub => "settings-sub-behavior",
+            Self::PostProcSub => "settings-sub-postprocessing",
+            Self::Tools => "settings-cat-tools",
+            Self::ToolsGeneralSub => "settings-sub-tools-general",
+            Self::ToolsConverterSub => "settings-sub-tools-converter",
+            Self::ToolsCompressorSub => "settings-sub-tools-compressor",
+            Self::ToolsTerminalSub => "settings-sub-terminal",
+            Self::ToolsDiagnosticsSub => "settings-sub-tools-diagnostics",
+            Self::About => "settings-cat-about",
+            Self::AboutUpdatesSub => "settings-section-updates",
+            Self::AboutBuiltWithSub => "about-built-with",
+            Self::AboutBuildInfoSub => "about-build-info",
+            Self::AboutCreditsSub => "about-project-credits",
         }
     }
 
@@ -322,6 +265,7 @@ pub(crate) struct SettingsView {
     pub focus: FocusHandle,
     pub screen: WeakEntity<Screen>,
     pub last_lang: String,
+    highlight_generation: u64,
 }
 
 impl SettingsView {
@@ -354,6 +298,7 @@ impl SettingsView {
             focus,
             screen,
             last_lang: lang,
+            highlight_generation: 0,
         }
     }
 
@@ -433,11 +378,136 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Flat list of individual settings matching the query, across every page.
+    fn search_results(&self, query: &str, p: Palette, cx: &Context<Self>) -> AnyElement {
+        let hits = crate::settings_registry::search(query);
+        if hits.is_empty() {
+            return div()
+                .flex_1()
+                .px(px(8.))
+                .child(caption(i18n::t("settings-no-results"), p))
+                .into_any_element();
+        }
+        let results = hits.into_iter().map(|entry| {
+            let (id, category) = (entry.id, entry.category);
+            col()
+                .id(SharedString::from(format!("search-hit-{id}")))
+                .w_full()
+                .flex_shrink_0()
+                .px(px(8.))
+                .py(px(6.))
+                .gap(px(2.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|d| d.bg(p.hover))
+                .on_click(cx.listener(move |s, _, w, cx| s.reveal_setting(id, category, w, cx)))
+                .child(
+                    div()
+                        .w_full()
+                        .text_size(rem_px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.text)
+                        .child(entry.label()),
+                )
+                .when_some(entry.info(), |d, info| {
+                    d.child(
+                        div()
+                            .w_full()
+                            .line_clamp(2)
+                            .text_size(rem_px(11.))
+                            .text_color(p.dim)
+                            .child(info),
+                    )
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .text_size(rem_px(10.5))
+                        .text_color(p.accent)
+                        .child(entry.path()),
+                )
+        });
+        col()
+            .flex_1()
+            .gap(px(2.))
+            .children(results)
+            .overflow_y_scrollbar()
+            .id("settings-search-results")
+            .into_any_element()
+    }
+
+    /// Opens the page holding a search result, scrolls to the row and tints it briefly.
+    fn reveal_setting(
+        &mut self,
+        id: &'static str,
+        category: SettingsCategory,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.category.page() != category.page() {
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        }
+        self.category = category;
+        match category.parent() {
+            Some(SettingsCategory::Appearance) => self.appearance_open = true,
+            Some(SettingsCategory::Downloads) => self.downloads_open = true,
+            Some(SettingsCategory::Storage) => self.storage_open = true,
+            Some(SettingsCategory::Advanced) => self.advanced_open = true,
+            Some(SettingsCategory::Tools) => self.tools_open = true,
+            Some(SettingsCategory::About) => self.about_open = true,
+            _ => {}
+        }
+        if category.page() == SettingsPage::Storage
+            && let Some(screen_entity) = self.screen.upgrade()
+        {
+            screen_entity.update(cx, |s, cx| s.ensure_storage_loaded(cx));
+        }
+        self.persist_ui_state(cx);
+
+        self.highlight_generation = self.highlight_generation.wrapping_add(1);
+        let generation = self.highlight_generation;
+        let pending_scroll = std::rc::Rc::new(std::cell::Cell::new(true));
+        cx.set_global(crate::settings_registry::Highlight {
+            id,
+            generation,
+            pending_scroll: pending_scroll.clone(),
+            scroll: self.scroll.clone(),
+        });
+        // Rows hidden by the current configuration never report a position: fall back to
+        // the section that owns them.
+        cx.spawn_in(w, async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                if pending_scroll.replace(false) {
+                    s.scroll.scroll_to_top_of_item(category.anchor_index());
+                    cx.notify();
+                }
+            });
+            cx.background_executor()
+                .timer(crate::settings_registry::HIGHLIGHT_DURATION)
+                .await;
+            let _ = this.update(cx, |_, cx| {
+                if cx
+                    .try_global::<crate::settings_registry::Highlight>()
+                    .is_some_and(|h| h.generation == generation)
+                {
+                    cx.remove_global::<crate::settings_registry::Highlight>();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn sync_scroll_spy(&mut self, cx: &mut Context<Self>) {
         let page = self.category.page();
         // `(first_item_ix, section_count)`: About skips item `0` (centered logo header card).
         let (first_ix, section_count) = match page {
-            SettingsPage::Appearance => (0usize, 4usize),
+            SettingsPage::Appearance => (0usize, 5usize),
             SettingsPage::Downloads => (0usize, 6usize),
             SettingsPage::Storage => (0usize, 2usize),
             SettingsPage::Advanced => (0usize, 2usize),
@@ -486,7 +556,7 @@ impl SettingsView {
         row()
             .id(SharedString::from(format!("cat-{cat:?}")))
             .w_full()
-            .h(px(32.))
+            .h(rem_px(32.))
             // Sub-tabs keep full row width and indent only their text content (8 + 16 + 6 = 30px).
             .pl(px(if indent { 30. } else { 8. }))
             .pr(px(8.))
@@ -525,7 +595,7 @@ impl SettingsView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(if indent { 12.5 } else { 13. }))
+                    .text_size(rem_px(if indent { 12.5 } else { 13. }))
                     .font_weight(if is_sel {
                         FontWeight::SEMIBOLD
                     } else {
@@ -576,7 +646,7 @@ impl SettingsView {
         let full_height = if count == 0 {
             0.0
         } else {
-            (count as f32) * 32.0 + ((count - 1) as f32) * 2.0
+            (count as f32) * 32.0 * ui_scale() + ((count - 1) as f32) * 2.0
         };
         // Full-width sub-tab rows with a subtle vertical guide line centered under the
         // parent icon column (8px pad + 8px half-icon = 16px => left 15.5px, width 1px).
@@ -621,6 +691,7 @@ fn breadcrumb_segments(cat: SettingsCategory) -> Vec<SharedString> {
     let root = SharedString::from(i18n::t("settings-title"));
     match cat {
         SettingsCategory::ThemeSub
+        | SettingsCategory::LayoutSub
         | SettingsCategory::FontsSub
         | SettingsCategory::MetaSub
         | SettingsCategory::StatusBarSub => vec![
@@ -682,7 +753,6 @@ impl Render for SettingsView {
         let p = Palette::for_app(cx);
         let radii = window_frame_radii(w, cx);
         let query = self.search.read(cx).value().to_string();
-        let query_lower = query.trim().to_ascii_lowercase();
         let active_page = self.category.page();
 
         let mut tree = col()
@@ -691,26 +761,17 @@ impl Render for SettingsView {
             .overflow_y_scrollbar()
             .id("settings-cat-scroll");
 
-        let show = |cat: SettingsCategory| {
-            query_lower.is_empty()
-                || cat.label().to_ascii_lowercase().contains(&query_lower)
-                || cat.search_keywords().contains(&query_lower)
-        };
-
-        if show(SettingsCategory::General) {
-            tree = tree.child(self.nav_row(SettingsCategory::General, false, None, p, reduce, cx));
-        }
+        tree = tree.child(self.nav_row(SettingsCategory::General, false, None, p, reduce, cx));
         let app_subs: Vec<SettingsCategory> = [
             SettingsCategory::ThemeSub,
+            SettingsCategory::LayoutSub,
             SettingsCategory::FontsSub,
             SettingsCategory::MetaSub,
             SettingsCategory::StatusBarSub,
         ]
-        .into_iter()
-        .filter(|&c| show(c))
-        .collect();
-        if show(SettingsCategory::Appearance) || !app_subs.is_empty() {
-            let open = self.appearance_open || !query_lower.is_empty();
+        .to_vec();
+        {
+            let open = self.appearance_open;
             tree = tree.child(self.nav_row(
                 SettingsCategory::Appearance,
                 false,
@@ -719,27 +780,17 @@ impl Render for SettingsView {
                 reduce,
                 cx,
             ));
-            if !app_subs.is_empty() {
-                tree = tree.child(self.animated_sub_list(
-                    "settings-sub-appearance",
-                    open,
-                    app_subs,
-                    p,
-                    reduce,
-                    cx,
-                ));
-            }
-        }
-        if show(SettingsCategory::Notifications) {
-            tree = tree.child(self.nav_row(
-                SettingsCategory::Notifications,
-                false,
-                None,
+            tree = tree.child(self.animated_sub_list(
+                "settings-sub-appearance",
+                open,
+                app_subs,
                 p,
                 reduce,
                 cx,
             ));
         }
+        tree =
+            tree.child(self.nav_row(SettingsCategory::Notifications, false, None, p, reduce, cx));
         let dl_subs: Vec<SettingsCategory> = [
             SettingsCategory::DownloadsGeneralSub,
             SettingsCategory::DownloadsProfilesSub,
@@ -748,11 +799,9 @@ impl Render for SettingsView {
             SettingsCategory::DownloadsFileSub,
             SettingsCategory::DownloadsBehaviorSub,
         ]
-        .into_iter()
-        .filter(|&c| show(c))
-        .collect();
-        if show(SettingsCategory::Downloads) || !dl_subs.is_empty() {
-            let open = self.downloads_open || !query_lower.is_empty();
+        .to_vec();
+        {
+            let open = self.downloads_open;
             tree = tree.child(self.nav_row(
                 SettingsCategory::Downloads,
                 false,
@@ -761,26 +810,22 @@ impl Render for SettingsView {
                 reduce,
                 cx,
             ));
-            if !dl_subs.is_empty() {
-                tree = tree.child(self.animated_sub_list(
-                    "settings-sub-downloads",
-                    open,
-                    dl_subs,
-                    p,
-                    reduce,
-                    cx,
-                ));
-            }
+            tree = tree.child(self.animated_sub_list(
+                "settings-sub-downloads",
+                open,
+                dl_subs,
+                p,
+                reduce,
+                cx,
+            ));
         }
         let storage_subs: Vec<SettingsCategory> = [
             SettingsCategory::StorageDiskSpaceSub,
             SettingsCategory::StorageUsageSub,
         ]
-        .into_iter()
-        .filter(|&c| show(c))
-        .collect();
-        if show(SettingsCategory::Storage) || !storage_subs.is_empty() {
-            let open = self.storage_open || !query_lower.is_empty();
+        .to_vec();
+        {
+            let open = self.storage_open;
             tree = tree.child(self.nav_row(
                 SettingsCategory::Storage,
                 false,
@@ -789,27 +834,20 @@ impl Render for SettingsView {
                 reduce,
                 cx,
             ));
-            if !storage_subs.is_empty() {
-                tree = tree.child(self.animated_sub_list(
-                    "settings-sub-storage",
-                    open,
-                    storage_subs,
-                    p,
-                    reduce,
-                    cx,
-                ));
-            }
+            tree = tree.child(self.animated_sub_list(
+                "settings-sub-storage",
+                open,
+                storage_subs,
+                p,
+                reduce,
+                cx,
+            ));
         }
-        if show(SettingsCategory::Network) {
-            tree = tree.child(self.nav_row(SettingsCategory::Network, false, None, p, reduce, cx));
-        }
+        tree = tree.child(self.nav_row(SettingsCategory::Network, false, None, p, reduce, cx));
         let adv_subs: Vec<SettingsCategory> =
-            [SettingsCategory::BehaviorSub, SettingsCategory::PostProcSub]
-                .into_iter()
-                .filter(|&c| show(c))
-                .collect();
-        if show(SettingsCategory::Advanced) || !adv_subs.is_empty() {
-            let open = self.advanced_open || !query_lower.is_empty();
+            [SettingsCategory::BehaviorSub, SettingsCategory::PostProcSub].to_vec();
+        {
+            let open = self.advanced_open;
             tree = tree.child(self.nav_row(
                 SettingsCategory::Advanced,
                 false,
@@ -818,16 +856,14 @@ impl Render for SettingsView {
                 reduce,
                 cx,
             ));
-            if !adv_subs.is_empty() {
-                tree = tree.child(self.animated_sub_list(
-                    "settings-sub-advanced",
-                    open,
-                    adv_subs,
-                    p,
-                    reduce,
-                    cx,
-                ));
-            }
+            tree = tree.child(self.animated_sub_list(
+                "settings-sub-advanced",
+                open,
+                adv_subs,
+                p,
+                reduce,
+                cx,
+            ));
         }
         let tools_subs: Vec<SettingsCategory> = [
             SettingsCategory::ToolsGeneralSub,
@@ -836,23 +872,19 @@ impl Render for SettingsView {
             SettingsCategory::ToolsTerminalSub,
             SettingsCategory::ToolsDiagnosticsSub,
         ]
-        .into_iter()
-        .filter(|&c| show(c))
-        .collect();
-        if show(SettingsCategory::Tools) || !tools_subs.is_empty() {
-            let open = self.tools_open || !query_lower.is_empty();
+        .to_vec();
+        {
+            let open = self.tools_open;
             tree =
                 tree.child(self.nav_row(SettingsCategory::Tools, false, Some(open), p, reduce, cx));
-            if !tools_subs.is_empty() {
-                tree = tree.child(self.animated_sub_list(
-                    "settings-sub-tools",
-                    open,
-                    tools_subs,
-                    p,
-                    reduce,
-                    cx,
-                ));
-            }
+            tree = tree.child(self.animated_sub_list(
+                "settings-sub-tools",
+                open,
+                tools_subs,
+                p,
+                reduce,
+                cx,
+            ));
         }
         let about_subs: Vec<SettingsCategory> = [
             SettingsCategory::AboutUpdatesSub,
@@ -860,30 +892,32 @@ impl Render for SettingsView {
             SettingsCategory::AboutBuildInfoSub,
             SettingsCategory::AboutCreditsSub,
         ]
-        .into_iter()
-        .filter(|&c| show(c))
-        .collect();
-        if show(SettingsCategory::About) || !about_subs.is_empty() {
-            let open = self.about_open || !query_lower.is_empty();
+        .to_vec();
+        {
+            let open = self.about_open;
             tree =
                 tree.child(self.nav_row(SettingsCategory::About, false, Some(open), p, reduce, cx));
-            if !about_subs.is_empty() {
-                tree = tree.child(self.animated_sub_list(
-                    "settings-sub-about",
-                    open,
-                    about_subs,
-                    p,
-                    reduce,
-                    cx,
-                ));
-            }
+            tree = tree.child(self.animated_sub_list(
+                "settings-sub-about",
+                open,
+                about_subs,
+                p,
+                reduce,
+                cx,
+            ));
         }
+
+        let tree = if query.trim().is_empty() {
+            tree.into_any_element()
+        } else {
+            self.search_results(&query, p, cx)
+        };
 
         let has_query = !self.search.read(cx).value().trim().is_empty();
         let clear_tip = i18n::t("tip-clear-search");
         // Full-height sidebar extending to the top edge of the window (no full-width titlebar seam).
         let sidebar = col()
-            .w(px(224.))
+            .w(px(224. * ui_scale().max(1.0)))
             .flex_shrink_0()
             .h_full()
             .bg(p.rail)
@@ -898,7 +932,7 @@ impl Render for SettingsView {
             .child(
                 row()
                     .w_full()
-                    .h(px(32.))
+                    .h(rem_px(32.))
                     .gap(px(6.))
                     .pl(px(8.))
                     .pr(px(4.))
@@ -975,7 +1009,7 @@ impl Render for SettingsView {
                     clipx_platform::show_native_window_menu_at_cursor();
                 })
             })
-            .child(header_bar);
+            .child(fixed_rem(header_bar));
 
         let content: AnyElement = if let Some(screen_entity) = self.screen.upgrade() {
             let sections =
@@ -1043,7 +1077,7 @@ impl Render for SettingsView {
             .bg(p.bg)
             .text_color(p.text)
             .font_family(primary_font(cx))
-            .text_size(px(BODY))
+            .text_size(rem_px(BODY))
             .track_focus(&self.focus)
             .key_context("ClipXSettingsWindow")
             .on_action(cx.listener(|_, _: &Dismiss, w, cx| {
@@ -1186,6 +1220,7 @@ pub(crate) fn open_settings_window(cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(900.), px(620.)), cx);
     let options = WindowOptions {
         app_id: Some("clipx".into()),
+        icon: app_window_icon(),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(580.), px(400.))),
         window_decorations: Some(WindowDecorations::Client),
@@ -1490,21 +1525,6 @@ mod tests {
             assert_eq!(trail[1].as_ref(), SettingsCategory::Tools.label());
             assert_eq!(trail[2].as_ref(), sub.label());
         }
-        assert!(
-            !SettingsCategory::General
-                .search_keywords()
-                .contains("notifications")
-        );
-        assert!(
-            !SettingsCategory::Advanced
-                .search_keywords()
-                .contains("diagnostics")
-        );
-        assert!(
-            SettingsCategory::ToolsDiagnosticsSub
-                .search_keywords()
-                .contains("diagnostics")
-        );
         assert_eq!(
             breadcrumb_segments(SettingsCategory::AboutUpdatesSub).len(),
             3

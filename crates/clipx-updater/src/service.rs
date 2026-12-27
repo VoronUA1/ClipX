@@ -135,8 +135,11 @@ pub struct UpdaterClient {
 }
 
 impl UpdaterClient {
-    pub fn check_now(&self, manual: bool) {
-        let _ = self.tx.try_send(UpdaterRequest::CheckNow { manual });
+    /// Returns whether the request reached the worker.
+    pub fn check_now(&self, manual: bool) -> bool {
+        self.tx
+            .try_send(UpdaterRequest::CheckNow { manual })
+            .is_ok()
     }
 
     pub fn start_download(&self, meta: ReleaseMetadata) {

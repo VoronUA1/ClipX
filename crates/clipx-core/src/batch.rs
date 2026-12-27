@@ -124,6 +124,7 @@ pub struct BatchDownloadConfig {
     pub fps: Option<u32>,
     pub audio_quality: String,
     pub subtitle: String,
+    /// Per-operation destination override; empty means the active profile's default folder.
     pub folder: std::path::PathBuf,
     pub organize_by_type: bool,
     pub priority: DownloadPriority,
@@ -139,10 +140,35 @@ impl BatchDownloadConfig {
             fps: None,
             audio_quality: s.audio_quality.clone(),
             subtitle: String::new(),
-            folder: s.folder.clone(),
+            // Empty = the active profile's default destination (see `DestinationChoice`).
+            folder: std::path::PathBuf::new(),
             organize_by_type: s.organize_by_type,
             priority: DownloadPriority::Normal,
         }
+    }
+
+    /// The preferences overlaid with the active download profile: the starting point
+    /// of a batch operation.
+    pub fn from_active_profile(s: &crate::Settings) -> Self {
+        use crate::profiles::ProfileMediaType;
+        let profile = s.active_profile();
+        let mut cfg = Self::from_settings(s);
+        if profile.media_type == ProfileMediaType::Audio {
+            cfg.media_type = BatchMediaType::Audio;
+            cfg.output_ext = s.audio.clone();
+        }
+        if profile.output_format != "auto" {
+            cfg.output_ext = profile.output_format.clone();
+        }
+        cfg.quality_height = profile.max_resolution;
+        cfg.fps = (profile.fps_limit > 0).then_some(profile.fps_limit);
+        cfg.audio_quality = profile.audio_quality.clone();
+        if profile.download_subtitles {
+            let first = profile.subtitle_lang.split(',').next().unwrap_or_default();
+            cfg.subtitle = first.trim().to_owned();
+        }
+        cfg.priority = profile.priority;
+        cfg
     }
 
     /// Chooses the best compatible `Format` from `media` for this configuration.
@@ -217,6 +243,21 @@ impl BatchDownloadConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_starts_from_the_active_profile() {
+        let mut settings = crate::Settings::default();
+        settings.ensure_valid_profiles();
+        let profile = settings.active_profile_mut();
+        profile.media_type = crate::profiles::ProfileMediaType::Audio;
+        profile.output_format = "opus".into();
+        profile.download_subtitles = true;
+        profile.subtitle_lang = "pt-BR, en".into();
+        let cfg = BatchDownloadConfig::from_active_profile(&settings);
+        assert_eq!(cfg.media_type, BatchMediaType::Audio);
+        assert_eq!(cfg.output_ext, "opus");
+        assert_eq!(cfg.subtitle, "pt-BR");
+    }
 
     #[test]
     fn parses_mixed_valid_invalid_and_duplicate_urls() {
@@ -307,6 +348,8 @@ mod tests {
             ..Default::default()
         };
         let mut cfg = BatchDownloadConfig::from_settings(&crate::Settings::default());
+        // Batch destination starts at the profile default; it is never copied from settings.
+        assert!(cfg.folder.as_os_str().is_empty());
         cfg.quality_height = 720;
         cfg.subtitle = "fr".into();
         assert_eq!(cfg.select_format(&media).selector, "v720");

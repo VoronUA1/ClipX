@@ -498,6 +498,20 @@ pub fn open_url(url: String) {
         }
     });
 }
+/// Opens a media source page in the default browser. Unlike [`open_url`], plain HTTP is
+/// accepted because user-supplied source URLs may use it; other schemes are refused.
+pub fn open_web_url(url: String) {
+    let lower = url.trim().to_ascii_lowercase();
+    if !lower.starts_with("https://") && !lower.starts_with("http://") {
+        tracing::warn!(%url, "Refused to open non-web source URL");
+        return;
+    }
+    std::thread::spawn(move || {
+        if let Err(e) = open::that(url) {
+            tracing::warn!(%e, "Failed to open source URL");
+        }
+    });
+}
 /// Single entry point for playing a local media file.
 /// Currently delegates to the OS default player; structured as a single hook
 /// so a future built-in ClipX player can replace or supplement it cleanly.
@@ -621,15 +635,25 @@ pub async fn tray(tx: async_channel::Sender<TrayEvent>) {
             "ClipX".into()
         }
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-            let mut data = include_bytes!("../../../assets/tray.rgba").to_vec();
-            for rgba in data.as_chunks_mut::<4>().0 {
-                rgba.rotate_right(1)
-            }
-            vec![ksni::Icon {
-                width: 32,
-                height: 32,
-                data,
-            }]
+            // Monochrome bitmaps of simple.svg; StatusNotifier expects ARGB.
+            let sizes: [(i32, &[u8]); 2] = [
+                (32, include_bytes!("../../../assets/tray.rgba")),
+                (64, include_bytes!("../../../assets/tray-64.rgba")),
+            ];
+            sizes
+                .into_iter()
+                .map(|(size, rgba)| {
+                    let mut data = rgba.to_vec();
+                    for pixel in data.as_chunks_mut::<4>().0 {
+                        pixel.rotate_right(1)
+                    }
+                    ksni::Icon {
+                        width: size,
+                        height: size,
+                        data,
+                    }
+                })
+                .collect()
         }
         fn activate(&mut self, _: i32, _: i32) {
             let _ = self.0.try_send(TrayEvent::Show);
@@ -671,8 +695,9 @@ pub async fn tray(tx: async_channel::Sender<TrayEvent>) {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-        DispatchMessageW, GetCursorPos, GetMessageW, IDI_APPLICATION, LoadIconW, MF_SEPARATOR,
-        MF_STRING, MSG, RegisterClassW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
+        DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, IDI_APPLICATION, IMAGE_ICON,
+        LR_DEFAULTCOLOR, LoadIconW, LoadImageW, MF_SEPARATOR, MF_STRING, MSG, RegisterClassW,
+        SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
         TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, WM_APP,
         WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
     };
@@ -788,7 +813,16 @@ pub async fn tray(tx: async_channel::Sender<TrayEvent>) {
             eprintln!("Windows tray window creation failed");
             return;
         }
-        let mut hicon = LoadIconW(hinstance, std::ptr::without_provenance::<u16>(1));
+        // Resource 2 is the tray glyph (see clipx-app/build.rs), loaded at the exact
+        // small-icon size for the current DPI.
+        let mut hicon = LoadImageW(
+            hinstance,
+            std::ptr::without_provenance::<u16>(2),
+            IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON),
+            GetSystemMetrics(SM_CYSMICON),
+            LR_DEFAULTCOLOR,
+        );
         if hicon.is_null() {
             hicon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
         }

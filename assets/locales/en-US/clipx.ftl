@@ -214,8 +214,6 @@ settings-sub-terminal = Terminal
 pref-language = Language
 pref-language-info = Changes the interface language. System default follows your operating system locale.
 pref-language-system = System default
-pref-clipboard = Check clipboard on focus
-pref-clipboard-info = Automatically checks the clipboard for supported media links when ClipX gains focus.
 pref-notifications = Desktop notifications
 pref-notifications-info = Shows system notifications when downloads complete or fail.
 pref-minimize = Minimize on close
@@ -240,6 +238,8 @@ pref-reduce-motion-info = Reduces non-essential interface animations.
 pref-primary-font = Primary font
 pref-primary-font-info = Used for interface text, buttons, inputs, menus, tooltips, dialogs, and the status bar.
 pref-secondary-font = Secondary font
+pref-ui-font-size = UI Font Size
+pref-ui-font-size-info = Base size of the interface text. Headings and secondary text scale with it.
 pref-secondary-font-info = Used for sidebar group headers, section headings, and list headers. Monospace stays active in the Terminal output.
 pref-meta-show = Show technical metadata
 pref-meta-type-icons = Show media type icons
@@ -391,6 +391,10 @@ custom-start = Start download
 
 ## Properties panel
 props-title = Properties
+props-section-general = General
+props-section-media = Media
+props-section-file = File
+props-section-dates = Dates
 props-field-title = Title
 props-field-url = Source URL
 props-field-platform = Platform
@@ -661,7 +665,7 @@ err-rename-failed = Could not rename on disk: { $reason }
 
 ## Media Converter
 conv-drop-title = Drop media files here
-conv-drop-desc = Or click Add files to convert local videos, audio, and animated images.
+conv-drop-desc = Or click Add files to convert local videos and audio.
 conv-add-files = Add files
 conv-convert-selected = Convert selected
 conv-convert-all = Convert all
@@ -748,7 +752,7 @@ terminal-source-ffmpeg = FFmpeg
 
 ## Media Compressor
 cmp-drop-title = Drop media files to compress
-cmp-drop-desc = Drag and drop videos, audio, or images — or click Add files to reduce file size.
+cmp-drop-desc = Drag and drop videos or audio — or click Add files to reduce file size.
 cmp-add-files = Add files
 cmp-queue-title = Added media
 cmp-queue-count-one = 1 file ready
@@ -1100,3 +1104,68 @@ profile-dest-invalid = Invalid folder path
 dl-dest-error-empty-custom = This profile requires a valid custom folder. Update it in Profiles or Settings before downloading.
 dl-dest-error-unavailable = Destination folder is unavailable or not writable: { $path }
 dl-smart-destination = Destination
+
+# Per-operation destination (New Download: Smart, Custom, Batch)
+dest-mode-profile = Profile default
+dest-mode-custom = Custom folder
+tip-dest-restore = Restore profile default
+
+# Local media intake validation
+media-input-rejected-image = “{ $file }” is an image. ClipX only accepts video and audio files.
+media-input-rejected-unsupported = “{ $file }” is not a supported video or audio format.
+media-input-rejected-many = { $count ->
+    [one] { $count } file was skipped
+   *[other] { $count } files were skipped
+} — ClipX only accepts video and audio files.
+media-picker-filter = Video and audio
+
+settings-sub-layout = Layout
+pref-navigation-layout = Navigation layout
+pref-navigation-layout-info = Sidebar on the left, or a toolbar below the title bar.
+layout-vertical = Vertical
+layout-horizontal = Horizontal
+pref-show-menu-bar = Show menu bar
+pref-show-menu-bar-info = File, Edit, View, Tools and Help menus in the title bar. F10 opens it.
+menu-file = File
+menu-edit = Edit
+menu-view = View
+menu-tools = Tools
+menu-help = Help
+menu-open = Menu
+menu-exit = Exit
+menu-rename = Rename
+menu-copy-url = Copy URL
+menu-select-all = Select All
+menu-remove = Remove
+menu-properties = Properties
+menu-find = Find
+menu-preferences = Preferences…
+menu-show-sidebar = Expanded sidebar
+menu-show-status-bar = Status bar
+menu-font-larger = Increase font size
+menu-font-smaller = Decrease font size
+menu-font-reset = Reset font size
+menu-website = Website
+menu-report-issue = Report an Issue
+menu-check-updates = Check for Updates
+menu-about = About ClipX
+menu-diagnostics = Diagnostics
+update-dialog-title-check = Software update
+update-dialog-check-failed = Could not check for updates. Verify your connection.
+tool-section-format = Format
+tool-section-video = Video
+tool-section-audio = Audio
+tool-section-image = Image
+tool-section-compression = Compression
+tool-section-estimate = Size estimate
+tool-advanced = Advanced settings
+tool-settings = Settings
+tool-drop-compact = Drop more files here
+tool-files-count = { $count ->
+    [one] { $count } file
+   *[other] { $count } files
+}
+tool-status-running = { $count } in progress
+tool-status-done = { $count } completed
+tool-status-failed = { $count } failed
+action-select-profile = Select Profile

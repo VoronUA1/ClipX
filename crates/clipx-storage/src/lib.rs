@@ -300,6 +300,35 @@ mod tests {
     }
 
     #[test]
+    fn loads_legacy_config_with_removed_clipboard_on_focus_pref() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "clipx-legacy-clipboard-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir)?;
+        fs::write(
+            dir.join("settings.toml"),
+            "clipboard = true\nauto_paste_links = false\nvideo = \"mkv\"\n",
+        )?;
+
+        let (store, s, _) = Store::open(dir.clone(), dir.join("downloads"))?;
+        assert!(!s.auto_paste_links);
+        assert_eq!(s.video, "mkv");
+        store.settings(&s)?;
+        let saved = fs::read_to_string(dir.join("settings.toml"))?;
+        assert!(
+            !saved
+                .lines()
+                .any(|l| l.trim_start().starts_with("clipboard "))
+        );
+        assert!(saved.contains("auto_paste_links = false"));
+        drop(store);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
     fn migrates_legacy_smart_prefs_and_persists_profiles() -> Result<()> {
         let dir = std::env::temp_dir().join(format!("clipx-profiles-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);

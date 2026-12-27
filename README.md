@@ -1,5 +1,6 @@
 <div align="center">
-  <p><img src="assets/icons/app/full.svg" alt="ClipX" width="320"></p>
+  <p><img src="assets/icons/app/icon.svg" alt="" width="128"></p>
+  <h1>ClipX</h1>
 </div>
 
 <div align="center">
@@ -136,7 +137,7 @@ cargo build --workspace --locked
 cargo run --locked
 ```
 
-Optional Linux desktop entry and icon (`assets/icons/app/clipx.svg`):
+Optional Linux desktop entry and icon (`assets/icons/app/icon.svg`):
 
 ```bash
 ./scripts/install-desktop.sh

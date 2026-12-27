@@ -1,4 +1,6 @@
 mod batch_window;
+mod brand;
+mod chrome;
 mod clipboard;
 mod compressor;
 mod converter;
@@ -6,13 +8,16 @@ mod design;
 mod download_window;
 mod library;
 mod media_slot;
+mod motion;
 mod panel;
 mod profiles_window;
 mod settings;
+mod settings_registry;
 mod settings_window;
 mod storage_settings;
 mod terminal;
 mod theme_transition;
+mod tool_layout;
 mod updater_ui;
 mod widgets;
 use clipx_compressor::{CompressorClient, CompressorRequest};
@@ -29,6 +34,7 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
     menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
     scroll::ScrollableElement,
+    slider::{SliderEvent, SliderState, SliderValue},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -73,7 +79,10 @@ actions!(
         PreviousJob,
         OpenSelected,
         ShowProperties,
-        ShowWindowMenu
+        ShowWindowMenu,
+        OpenMenuBar,
+        MenuPrevious,
+        MenuNext
     ]
 );
 struct AppController {
@@ -256,6 +265,7 @@ fn show_or_open_window(cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(1080.), px(690.)), cx);
     let options = WindowOptions {
         app_id: Some("clipx".into()),
+        icon: app_window_icon(),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(720.), px(470.))),
         window_decorations: Some(WindowDecorations::Client),
@@ -327,8 +337,8 @@ fn sync_gpui_theme_colors(p: Palette, active: bool, cx: &mut App) {
     Theme::update(cx, |t| {
         t.font_family = primary;
         t.mono_font_family = mono;
-        t.font_size = px(BODY);
-        t.mono_font_size = px(SECONDARY);
+        t.font_size = px(ui_font_size());
+        t.mono_font_size = px(SECONDARY * ui_scale());
         t.motion.duration_fast = Duration::from_millis(120);
         t.motion.duration_normal = Duration::from_millis(160);
         t.motion.duration_slow = Duration::from_millis(240);
@@ -583,6 +593,7 @@ fn theme(s: &Settings, w: &mut Window, cx: &mut App) {
     }
     let custom_rgb = parse_hex_color(&s.accent);
     set_active_fonts(&s.primary_font, &s.secondary_font, cx);
+    set_ui_font_size(s.ui_font_size, cx);
     apply_theme_to_app(theme_id, custom_rgb, w.is_window_active(), s.reduce, cx);
     cx.set_reduce_motion(s.reduce);
     if cx.has_global::<AppController>() {
@@ -797,6 +808,54 @@ pub(crate) fn prompt_for_paths_native(
     options: PathPromptOptions,
     cx: &App,
 ) -> async_channel::Receiver<anyhow::Result<Option<Vec<PathBuf>>>> {
+    prompt_for_paths_native_impl(w, options, false, cx)
+}
+
+/// Native multi/single file picker restricted to supported local video and audio files.
+/// On Linux the XDG portal receives a "Video and audio" filter built from the central
+/// `clipx_media` allowlist; on every platform callers must still validate the result with
+/// `clipx_media::partition_media_inputs`, since pickers can be bypassed or lack filters.
+pub(crate) fn prompt_for_media_files_native(
+    w: &Window,
+    multiple: bool,
+    prompt: Option<SharedString>,
+    cx: &App,
+) -> async_channel::Receiver<anyhow::Result<Option<Vec<PathBuf>>>> {
+    prompt_for_paths_native_impl(
+        w,
+        PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple,
+            prompt,
+        },
+        true,
+        cx,
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn media_file_filter() -> ashpd::desktop::file_chooser::FileFilter {
+    let mut filter = ashpd::desktop::file_chooser::FileFilter::new(&i18n::t("media-picker-filter"))
+        .mimetype("video/*")
+        .mimetype("audio/*");
+    for ext in clipx_media::SUPPORTED_VIDEO_INPUT_EXTENSIONS
+        .iter()
+        .chain(clipx_media::SUPPORTED_AUDIO_INPUT_EXTENSIONS)
+    {
+        filter = filter
+            .glob(&format!("*.{ext}"))
+            .glob(&format!("*.{}", ext.to_ascii_uppercase()));
+    }
+    filter
+}
+
+fn prompt_for_paths_native_impl(
+    w: &Window,
+    options: PathPromptOptions,
+    media_only: bool,
+    cx: &App,
+) -> async_channel::Receiver<anyhow::Result<Option<Vec<PathBuf>>>> {
     let (tx, rx) = async_channel::bounded(1);
     #[cfg(target_os = "linux")]
     {
@@ -816,16 +875,18 @@ pub(crate) fn prompt_for_paths_native(
                 } else {
                     "Open File"
                 };
-                let request = match ashpd::desktop::file_chooser::OpenFileRequest::default()
+                let mut builder = ashpd::desktop::file_chooser::OpenFileRequest::default()
                     .identifier(identifier)
                     .modal(true)
                     .title(title)
                     .accept_label(options.prompt.as_ref().map(|s| s.as_str()))
                     .multiple(options.multiple)
-                    .directory(options.directories)
-                    .send()
-                    .await
-                {
+                    .directory(options.directories);
+                if media_only && !options.directories {
+                    let filter = media_file_filter();
+                    builder = builder.filter(filter.clone()).current_filter(filter);
+                }
+                let request = match builder.send().await {
                     Ok(req) => req,
                     Err(e) => {
                         let _ = tx.send(Err(anyhow::Error::from(e))).await;
@@ -849,7 +910,7 @@ pub(crate) fn prompt_for_paths_native(
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = w;
+        let _ = (w, media_only);
         let picker = cx.prompt_for_paths(options);
         cx.foreground_executor()
             .spawn(async move {
@@ -975,6 +1036,9 @@ pub fn run(
                 KeyBinding::new("enter", OpenSelected, Some("ClipX")),
                 KeyBinding::new("alt-enter", ShowProperties, Some("ClipX")),
                 KeyBinding::new("alt-space", ShowWindowMenu, Some("ClipX")),
+                KeyBinding::new("f10", OpenMenuBar, Some("ClipX")),
+                KeyBinding::new("left", MenuPrevious, Some("ClipXMenuBar")),
+                KeyBinding::new("right", MenuNext, Some("ClipXMenuBar")),
             ]);
             let seen_history = client
                 .jobs
@@ -1386,6 +1450,7 @@ struct Screen {
     rename: Field,
     accent_input: Field,
     speed_limit_input: Field,
+    ui_font_slider: Entity<SliderState>,
     proxy_input: Field,
     profile_filename_input: Field,
     profile_sub_lang_input: Field,
@@ -1396,6 +1461,7 @@ struct Screen {
     collapsed: bool,
     auto_collapsed: bool,
     hovered_nav: Option<Page>,
+    menubar: chrome::MenuBarState,
     hovered_section: Option<usize>,
     hovered_media_slot: Option<(&'static str, i64)>,
     opening_media_slots: HashSet<(&'static str, i64)>,
@@ -1474,6 +1540,35 @@ impl Screen {
                 .placeholder(default_accent_hex(cur_theme_id))
                 .default_value(initial_accent)
         });
+        let ui_font_slider = cx.new(|_| {
+            SliderState::new()
+                .min(clipx_core::MIN_UI_FONT_SIZE as f32)
+                .max(clipx_core::MAX_UI_FONT_SIZE as f32)
+                .step(1.)
+                .default_value(clipx_core::normalize_ui_font_size(prefs.ui_font_size) as f32)
+        });
+        cx.subscribe_in(&ui_font_slider, w, |s, _, ev: &SliderEvent, w, cx| {
+            // `Change` previews live while dragging; the preference is written on release.
+            let (value, released) = match ev {
+                SliderEvent::Change(v) => (v, false),
+                SliderEvent::Release(v) => (v, true),
+            };
+            let SliderValue::Single(value) = *value else {
+                return;
+            };
+            let size = clipx_core::normalize_ui_font_size(value.round() as u32);
+            let changed = s.prefs.ui_font_size != size;
+            s.prefs.ui_font_size = size;
+            if changed {
+                theme(&s.prefs, w, cx);
+            }
+            if released {
+                s.save(cx);
+            } else if changed {
+                cx.notify();
+            }
+        })
+        .detach();
         let speed_init = prefs.speed_limit.to_string();
         let speed_limit_input = cx.new(|cx| {
             InputState::new(w, cx)
@@ -1681,6 +1776,7 @@ impl Screen {
             rename,
             accent_input,
             speed_limit_input,
+            ui_font_slider,
             proxy_input,
             profile_filename_input,
             profile_sub_lang_input,
@@ -1691,6 +1787,7 @@ impl Screen {
             collapsed,
             auto_collapsed: false,
             hovered_nav: None,
+            menubar: Default::default(),
             hovered_section: None,
             hovered_media_slot: None,
             opening_media_slots: HashSet::new(),
@@ -1871,6 +1968,7 @@ impl Screen {
     fn toggle_sidebar(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if w.has_active_dialog(cx)
             || self.new_menu_open
+            || self.prefs.navigation_layout == NavigationLayout::Horizontal
             || w.viewport_size().width < px(SIDEBAR_AUTO_COLLAPSE_PX)
         {
             return;
@@ -1878,6 +1976,36 @@ impl Screen {
         self.collapsed = !self.collapsed;
         self.prefs.sidebar_collapsed = self.collapsed;
         self.save(cx);
+    }
+    /// Tool pages the user has not hidden, shared by both navigation layouts.
+    fn visible_tools(&self) -> Vec<Page> {
+        Page::TOOLS
+            .iter()
+            .copied()
+            .filter(|&pg| match pg {
+                Page::Converter => self.prefs.converter.enabled,
+                Page::Compressor => self.prefs.compressor.enabled,
+                Page::Terminal => self.prefs.terminal.show_in_sidebar,
+                _ => true,
+            })
+            .collect()
+    }
+    fn copy_selection(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.page == Page::Terminal {
+            self.copy_terminal_output(w, cx);
+        } else {
+            self.copy(cx);
+        }
+    }
+    fn select_all(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::Terminal {
+            self.select_all_terminal(cx);
+        } else {
+            let vis = self.visible(cx);
+            self.selection_anchor = vis.first().map(|&i| self.jobs[i].id);
+            self.selected = vis.iter().map(|&i| self.jobs[i].id).collect();
+            cx.notify()
+        }
     }
     fn toggle_section(&mut self, section: usize, cx: &mut Context<Self>) {
         match section {
@@ -1927,6 +2055,18 @@ impl Screen {
         self.open_filter_menu = false;
         cx.notify();
     }
+    /// Makes `id` the active download profile and persists the choice.
+    pub(crate) fn set_active_profile(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if self.prefs.profile_by_id(id).is_none() {
+            return;
+        }
+        self.prefs.active_profile_id = id.to_owned();
+        let next = self.prefs.active_profile().clone();
+        self.sync_profile_inputs(&next, w, cx);
+        self.save(cx);
+        cx.refresh_windows();
+    }
+
     pub(crate) fn sync_profile_inputs(
         &self,
         prof: &profiles::DownloadProfile,
@@ -2016,6 +2156,91 @@ enum SmartJobFailure {
 /// Resolves a Smart Download `Job` from an explicit `DownloadProfile` snapshot
 /// without touching GPUI window/entity state, keeping job creation atomic,
 /// immutable, and safe to execute outside nested UI updates.
+/// "Select Profile": read from the shared preferences on every opening, so created,
+/// renamed and deleted profiles are always current.
+fn profile_submenu(
+    menu: gpui_component::menu::PopupMenu,
+    weak: WeakEntity<Screen>,
+    p: Palette,
+    window: &mut Window,
+    cx: &mut Context<gpui_component::menu::PopupMenu>,
+) -> gpui_component::menu::PopupMenu {
+    let Some(controller) = cx.try_global::<AppController>() else {
+        return menu;
+    };
+    let list: Vec<(String, SharedString)> = controller
+        .prefs
+        .download_profiles
+        .iter()
+        .map(|pr| (pr.id.clone(), pr.name.clone().into()))
+        .collect();
+    menu.submenu_with_icon(
+        Some(icon("list-checks").small()),
+        i18n::t("action-select-profile"),
+        window,
+        cx,
+        move |mut sub, _, _| {
+            sub = sub.min_w(px(200.)).scrollable(true).max_h(px(320.));
+            for (ix, (id, name)) in list.iter().enumerate() {
+                let (shown_id, row_label) = (id.clone(), name.clone());
+                let select = {
+                    let (weak, id) = (weak.clone(), id.clone());
+                    std::rc::Rc::new(move |w: &mut Window, cx: &mut App| {
+                        let _ = weak.update(cx, |s, cx| s.set_active_profile(&id, w, cx));
+                    })
+                };
+                let by_pointer = select.clone();
+                sub = sub.item(
+                    PopupMenuItem::element(move |_, cx| {
+                        // Read on every frame: the menu stays open across selections.
+                        let is_active = cx
+                            .try_global::<AppController>()
+                            .is_some_and(|c| c.prefs.active_profile().id == shown_id);
+                        let select = by_pointer.clone();
+                        row()
+                            .relative()
+                            .w_full()
+                            .h(rems(1.625))
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .max_w(px(240.))
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(p.text)
+                                    .child(row_label.clone()),
+                            )
+                            .when(is_active, |r| {
+                                r.child(icon("check").size(px(13.)).text_color(p.accent))
+                            })
+                            // Covers the menu row and keeps the click from reaching it,
+                            // which would dismiss the menu.
+                            .child(
+                                div()
+                                    .id(("select-profile", ix))
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(rems(-0.5))
+                                    .right(rems(-0.5))
+                                    .on_click(move |_, w, cx| {
+                                        cx.stop_propagation();
+                                        select(w, cx);
+                                    }),
+                            )
+                    })
+                    .accessibility_label(name.clone())
+                    // Keyboard activation; the menu closes as for any other entry.
+                    .on_click(move |_, w, cx| select(w, cx)),
+                );
+            }
+            sub
+        },
+    )
+}
+
 fn build_smart_job(
     m: Media,
     profile: profiles::DownloadProfile,
@@ -2445,6 +2670,13 @@ impl Screen {
         cx.notify();
     }
     fn dismiss(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if cx
+            .try_global::<AppController>()
+            .is_some_and(|c| c.update_dialog_open)
+        {
+            cx.defer(updater_ui::close_update_dialog);
+            return;
+        }
         if self.editing.take().is_none() {
             if !self.error.is_empty() {
                 self.error.clear()
@@ -2453,6 +2685,10 @@ impl Screen {
             } else if self.searching {
                 self.close_search(w, cx);
                 return;
+            } else if self.page == Page::Converter && self.converter.deselect()
+                || self.page == Page::Compressor && self.compressor.deselect()
+            {
+                // closed the tool's settings panel
             } else {
                 self.selected.clear();
                 self.selection_anchor = None;
@@ -2559,13 +2795,14 @@ impl Screen {
         let menu_open = self.new_menu_open;
         let build_menu =
             move |menu: gpui_component::menu::PopupMenu,
-                  _: &mut Window,
-                  _: &mut Context<gpui_component::menu::PopupMenu>| {
+                  window: &mut Window,
+                  cx: &mut Context<gpui_component::menu::PopupMenu>| {
                 let w_smart = weak_menu.clone();
                 let w_custom = weak_menu.clone();
                 let w_batch = weak_menu.clone();
                 let batch_label = i18n::t("action-batch-download");
-                menu.min_w(px(260.))
+                let menu = menu
+                    .min_w(px(260.))
                     .item(
                         PopupMenuItem::element(move |_, _| {
                             library::menu_row(i18n::t("action-smart-download"), "Ctrl+Shift+Z", p)
@@ -2596,14 +2833,14 @@ impl Screen {
                             let _ = w_batch.update(cx, |s, cx| s.open_batch_download(cx));
                         }),
                     )
-                    .separator()
-                    .item(
-                        PopupMenuItem::new(i18n::t("profile-window-title"))
-                            .icon(icon("bookmark").small())
-                            .on_click(|_, _, cx| {
-                                profiles_window::open_profiles_window(cx);
-                            }),
-                    )
+                    .separator();
+                profile_submenu(menu, weak_menu.clone(), p, window, cx).item(
+                    PopupMenuItem::new(i18n::t("profile-window-title"))
+                        .icon(icon("bookmark").small())
+                        .on_click(|_, _, cx| {
+                            profiles_window::open_profiles_window(cx);
+                        }),
+                )
             };
         if small {
             let compact_main = div()
@@ -2664,7 +2901,7 @@ impl Screen {
                         s.new_download(w, cx);
                     }
                 }))
-                .child(icon("plus").small());
+                .child(icon("plus").size(px(12.25)));
 
             let compact_chevron = MenuTrigger::new(
                 div()
@@ -2723,7 +2960,7 @@ impl Screen {
                             cx.notify();
                         }),
                     )
-                    .child(icon("chevron-down").xsmall().with_spring(
+                    .child(icon("chevron-down").size(px(10.5)).with_spring(
                         "new-chevron-compact-rot",
                         section_spring(if menu_open { std::f32::consts::PI } else { 0. }, reduce),
                         |i, rad| i.rotate(Radians(rad)),
@@ -2801,7 +3038,7 @@ impl Screen {
                         cx.notify();
                     }),
                 )
-                .child(icon("chevron-down").xsmall().with_spring(
+                .child(icon("chevron-down").size(px(10.5)).with_spring(
                     "new-chevron-rot",
                     section_spring(if menu_open { std::f32::consts::PI } else { 0. }, reduce),
                     |i, rad| i.rotate(Radians(rad)),
@@ -2885,7 +3122,7 @@ impl Screen {
                             s.new_download(w, cx);
                         }
                     }))
-                    .child(icon("plus").small().flex_shrink_0())
+                    .child(icon("plus").size(px(12.25)).flex_shrink_0())
                     .child(
                         div()
                             .truncate()
@@ -2897,7 +3134,7 @@ impl Screen {
             .child(
                 div()
                     .w(px(1.))
-                    .h(px(20.))
+                    .h(rem_px(20.))
                     .flex_shrink_0()
                     .bg(p.ink.opacity(0.22)),
             )
@@ -2921,7 +3158,11 @@ impl Screen {
 
         let item = row()
             .id(("nav-item", target.index()))
-            .h(px(40.))
+            .h(if small {
+                Length::from(px(40.))
+            } else {
+                rem_px(40.).into()
+            })
             .w_full()
             .relative()
             .when(interactive, |d| {
@@ -2955,7 +3196,7 @@ impl Screen {
                     }
                 }))
             })
-            .child(icon(glyph).flex_shrink_0())
+            .child(icon(glyph).size(px(14.)).flex_shrink_0())
             .when(selected, |d| d.child(selection_indicator(p)))
             .when_else(
                 small,
@@ -2979,7 +3220,7 @@ impl Screen {
                                     .border_1()
                                     .border_color(p.rail)
                                     .font_family(mono_font(cx))
-                                    .text_size(px(10.))
+                                    .text_size(rem_px(10.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.badge_text)
                                     .child(text),
@@ -3001,14 +3242,14 @@ impl Screen {
                             row()
                                 .flex_shrink_0()
                                 .gap(px(3.))
-                                .h(px(20.))
+                                .h(rem_px(20.))
                                 .min_w(px(20.))
                                 .px(px(if single { 0. } else { 6. }))
                                 .rounded_full()
                                 .justify_center()
                                 .bg(p.badge_bg)
                                 .font_family(mono_font(cx))
-                                .text_size(px(11.))
+                                .text_size(rem_px(11.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.badge_text)
                                 .child(text),
@@ -3048,13 +3289,14 @@ impl Screen {
         let title: SharedString = title.into();
         let reduce = self.prefs.reduce;
         let hovered = self.hovered_section == Some(id);
-        let full_height = pages.len() as f32 * 40. + pages.len().saturating_sub(1) as f32 * 3.;
+        let full_height =
+            pages.len() as f32 * 40. * ui_scale() + pages.len().saturating_sub(1) as f32 * 3.;
 
         let header = row()
             .id(("section-header", id))
             .w_full()
             .flex_shrink_0()
-            .h(px(28.))
+            .h(rem_px(28.))
             .px(px(10.))
             .mb(px(2.))
             .rounded(px(5.))
@@ -3092,23 +3334,28 @@ impl Screen {
                     .truncate()
                     .whitespace_nowrap()
                     .font_family(secondary_font(cx))
-                    .text_size(px(11.))
-                    .line_height(px(14.))
+                    .text_size(rem_px(11.))
+                    .line_height(rem_px(14.))
                     .font_weight(FontWeight::BOLD)
                     .child(title),
             )
-            .child(icon("chevron-down").xsmall().flex_shrink_0().with_spring(
-                ("section-chevron", id),
-                section_spring(
-                    if expanded {
-                        0.
-                    } else {
-                        -std::f32::consts::FRAC_PI_2
-                    },
-                    reduce,
-                ),
-                |i, rad| i.rotate(Radians(rad)),
-            ));
+            .child(
+                icon("chevron-down")
+                    .size(px(10.5))
+                    .flex_shrink_0()
+                    .with_spring(
+                        ("section-chevron", id),
+                        section_spring(
+                            if expanded {
+                                0.
+                            } else {
+                                -std::f32::consts::FRAC_PI_2
+                            },
+                            reduce,
+                        ),
+                        |i, rad| i.rotate(Radians(rad)),
+                    ),
+            );
 
         let items: Vec<AnyElement> = pages
             .iter()
@@ -3142,16 +3389,7 @@ impl Screen {
             .into_any_element()
     }
     fn sidebar(&self, small: bool, p: Palette, radii: Corners<Pixels>, cx: &Context<Self>) -> Div {
-        let tools_pages: Vec<Page> = Page::TOOLS
-            .iter()
-            .copied()
-            .filter(|&pg| match pg {
-                Page::Converter => self.prefs.converter.enabled,
-                Page::Compressor => self.prefs.compressor.enabled,
-                Page::Terminal => self.prefs.terminal.show_in_sidebar,
-                _ => true,
-            })
-            .collect();
+        let tools_pages = self.visible_tools();
         let has_tools = !tools_pages.is_empty();
         let scroll_content = if small {
             col()
@@ -3200,7 +3438,7 @@ impl Screen {
         col()
             .flex_shrink_0()
             .h_full()
-            .w(px(if small { RAIL_SMALL } else { RAIL_W }))
+            .w(px(if small { RAIL_SMALL } else { rail_width() }))
             .bg(p.rail)
             .when(!self.prefs.status_bar.show_bar, |d| {
                 d.rounded_bl(radii.bottom_left)
@@ -3265,7 +3503,7 @@ impl Screen {
                         .flex_1()
                         .min_w_0()
                         .font_family(mono_font(cx))
-                        .text_size(px(SECONDARY))
+                        .text_size(rem_px(SECONDARY))
                         .child(clipboard::input(
                             &self.search,
                             Input::new(&self.search)
@@ -3655,7 +3893,7 @@ impl Screen {
                                             .pt(px(if first { 2. } else { 5. }))
                                             .pb(px(1.))
                                             .font_family(secondary.clone())
-                                            .text_size(px(10.))
+                                            .text_size(rem_px(10.))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(p.dim)
                                             .child(i18n::t(key).to_uppercase())
@@ -3691,7 +3929,7 @@ impl Screen {
                                             .id(("flt-opt", opt_idx))
                                             .w_full()
                                             .flex_shrink_0()
-                                            .h(px(26.))
+                                            .h(rem_px(26.))
                                             .px(px(8.))
                                             .gap(px(8.))
                                             .items_center()
@@ -3722,7 +3960,7 @@ impl Screen {
                                                     .min_w_0()
                                                     .truncate()
                                                     .font_family(primary.clone())
-                                                    .text_size(px(12.))
+                                                    .text_size(rem_px(12.))
                                                     .font_weight(if checked {
                                                         FontWeight::MEDIUM
                                                     } else {
@@ -3764,7 +4002,7 @@ impl Screen {
                         let reset_row = row()
                             .id("flt-reset")
                             .w_full()
-                            .h(px(26.))
+                            .h(rem_px(26.))
                             .px(px(8.))
                             .gap(px(8.))
                             .items_center()
@@ -3792,7 +4030,7 @@ impl Screen {
                                     .min_w_0()
                                     .truncate()
                                     .font_family(primary.clone())
-                                    .text_size(px(12.))
+                                    .text_size(rem_px(12.))
                                     .text_color(if can_reset { p.text } else { p.text_disabled })
                                     .child(i18n::t("filter-reset")),
                             );
@@ -4106,8 +4344,8 @@ impl Screen {
                 &ToggleSidebar,
                 Some("ClipX"),
                 Button::new("sidebar")
+                    .icon_box(24., 15.)
                     .ghost()
-                    .size(px(24.))
                     .rounded(px(5.))
                     .icon(
                         icon(if self.collapsed {
@@ -4153,7 +4391,7 @@ impl Screen {
                     .child(icon("zap").xsmall().text_color(p.accent))
                     .child(
                         div()
-                            .text_size(px(SECONDARY))
+                            .text_size(rem_px(SECONDARY))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.text)
                             .child(i18n::t("action-smart-download")),
@@ -4173,7 +4411,7 @@ impl Screen {
             2,
             self.prefs.status_bar.speed,
             row()
-                .h(px(24.))
+                .h(rem_px(24.))
                 .px(px(4.))
                 .gap(px(5.))
                 .items_center()
@@ -4181,15 +4419,16 @@ impl Screen {
                 .child(self.total.clone())
                 .into_any_element(),
         );
-        let reduce = self.prefs.reduce || cx.reduce_motion();
-        let update_el = updater_ui::status_bar_update_indicator(p, reduce, cx)
+        let update_el = updater_ui::status_bar_update_indicator(p, cx)
             .map(|el| wrap_dock(3, self.prefs.status_bar.update, el));
         let layout = &self.prefs.status_bar;
         let mut left_items: Vec<AnyElement> = Vec::new();
         let mut right_items: Vec<AnyElement> = Vec::new();
         for (visible, dock, el) in [
             (
-                layout.show_sidebar && !self.auto_collapsed,
+                layout.show_sidebar
+                    && !self.auto_collapsed
+                    && self.prefs.navigation_layout == NavigationLayout::Vertical,
                 layout.sidebar,
                 sidebar_el,
             ),
@@ -4216,7 +4455,7 @@ impl Screen {
         let w_hide_bar = weak.clone();
         let bar = row()
             .id("status-bar-root")
-            .h(px(30.))
+            .h(rem_px(30.))
             .px_2()
             .gap_2()
             .items_center()
@@ -4226,7 +4465,7 @@ impl Screen {
             .rounded_bl(radii.bottom_left)
             .rounded_br(radii.bottom_right)
             .font_family(primary_font(cx))
-            .text_size(px(SECONDARY))
+            .text_size(rem_px(SECONDARY))
             .text_color(p.dim)
             .flex_shrink_0()
             .overflow_hidden()
@@ -4293,6 +4532,7 @@ impl Render for Screen {
             && !modal_open
             && self.editing.is_none()
             && !self.new_menu_open
+            && !self.menubar.is_open()
             && !w.has_active_dialog(cx)
             && self.page != Page::Settings
             && self.prefs.open_on_enter;
@@ -4301,15 +4541,40 @@ impl Render for Screen {
             && self.editing.is_none()
             && !w.has_active_dialog(cx)
             && self.page != Page::Settings;
+        let horizontal = self.prefs.navigation_layout == NavigationLayout::Horizontal;
+        if !self.prefs.show_menu_bar && self.menubar.is_open() {
+            self.menubar = Default::default();
+        }
+        // Without client decorations on Linux there is no ClipX title bar to host the menus.
+        let has_title_bar = !cfg!(target_os = "linux")
+            || matches!(w.window_decorations(), Decorations::Client { .. });
+        let menu_bar = self.prefs.show_menu_bar.then(|| self.menu_bar(p, w, cx));
+        let (title_menu, loose_menu) = if has_title_bar {
+            (menu_bar, None)
+        } else {
+            (None, menu_bar)
+        };
         let rail = self.sidebar(small, p, radii, cx);
         let rail = rail
             .with_spring(
                 "rail-width",
-                spring(if small { RAIL_SMALL } else { RAIL_W }, self.prefs.reduce),
-                |d, width| d.w(px(width.clamp(RAIL_SMALL, RAIL_W))).overflow_hidden(),
+                spring(
+                    if small { RAIL_SMALL } else { rail_width() },
+                    self.prefs.reduce,
+                ),
+                |d, width| {
+                    d.w(px(width.clamp(RAIL_SMALL, rail_width())))
+                        .overflow_hidden()
+                },
             )
             .into_any_element();
-        let rail_w = if small { RAIL_SMALL } else { RAIL_W };
+        let rail_w = if horizontal {
+            0.
+        } else if small {
+            RAIL_SMALL
+        } else {
+            rail_width()
+        };
         let main_w = (f32::from(w.viewport_size().width) - rail_w).max(280.);
         let main = self.main_area(main_w, p, cx);
         let main = if self.prefs.reduce {
@@ -4330,7 +4595,7 @@ impl Render for Screen {
             .rounded_br(radii.bottom_right)
             .overflow_hidden()
             .font_family(primary_font(cx))
-            .text_size(px(BODY))
+            .text_size(rem_px(BODY))
             .bg(p.bg)
             .text_color(p.text)
             .track_focus(&self.focus)
@@ -4338,6 +4603,7 @@ impl Render for Screen {
             .on_action(cx.listener(|s, _: &Dismiss, w, cx| s.dismiss(w, cx)))
             .when(!modal_open, |d| {
                 d.on_action(cx.listener(|s, _: &NewDownload, w, cx| s.new_download(w, cx)))
+                    .on_action(cx.listener(|s, _: &OpenMenuBar, w, cx| s.toggle_menu_bar(w, cx)))
                     .on_action(cx.listener(|s, _: &SmartDownload, w, cx| s.smart_download(w, cx)))
                     .on_action(
                         cx.listener(|s, _: &CustomDownload, _, cx| s.open_custom_download(cx)),
@@ -4365,26 +4631,11 @@ impl Render for Screen {
                         s.page(prev, w, cx)
                     }))
             })
-            .when(!editing && !modal_open, |d| {
+            .when(!editing && !modal_open && !self.menubar.is_open(), |d| {
                 d.on_action(cx.listener(|s, _: &Rename, w, cx| s.edit(w, cx)))
                     .on_action(cx.listener(|s, _: &Remove, w, cx| s.remove(w, cx)))
-                    .on_action(cx.listener(|s, _: &CopyUrl, w, cx| {
-                        if s.page == Page::Terminal {
-                            s.copy_terminal_output(w, cx);
-                        } else {
-                            s.copy(cx);
-                        }
-                    }))
-                    .on_action(cx.listener(|s, _: &SelectAllJobs, _, cx| {
-                        if s.page == Page::Terminal {
-                            s.select_all_terminal(cx);
-                        } else {
-                            let vis = s.visible(cx);
-                            s.selection_anchor = vis.first().map(|&i| s.jobs[i].id);
-                            s.selected = vis.iter().map(|&i| s.jobs[i].id).collect();
-                            cx.notify()
-                        }
-                    }))
+                    .on_action(cx.listener(|s, _: &CopyUrl, w, cx| s.copy_selection(w, cx)))
+                    .on_action(cx.listener(|s, _: &SelectAllJobs, _, cx| s.select_all(cx)))
                     .on_action(cx.listener(|s, _: &NextJob, _, cx| s.navigate(true, cx)))
                     .on_action(cx.listener(|s, _: &PreviousJob, _, cx| s.navigate(false, cx)))
             })
@@ -4417,17 +4668,23 @@ impl Render for Screen {
                     clipx_platform::show_native_window_menu_at_cursor();
                 }))
             })
-            .when(
-                !cfg!(target_os = "linux")
-                    || matches!(w.window_decorations(), Decorations::Client { .. }),
-                |d| {
-                    d.child(title_with_actions(w, p, radii, |_, cx| {
-                        settings_window::open_settings_window(cx)
-                    }))
-                },
-            )
+            .when(has_title_bar, |d| {
+                d.child(title_with_actions(w, p, radii, title_menu, |_, cx| {
+                    settings_window::open_settings_window(cx)
+                }))
+            })
+            .when_some(loose_menu, |d, menu| {
+                d.child(row().w_full().px_2().py_1().bg(p.rail).child(menu))
+            })
             .relative()
-            .child(div().flex().flex_1().min_h_0().child(rail).child(main))
+            .map(|d| {
+                if horizontal {
+                    d.child(self.toolbar(p, cx))
+                        .child(div().flex().flex_1().min_h_0().child(main))
+                } else {
+                    d.child(div().flex().flex_1().min_h_0().child(rail).child(main))
+                }
+            })
             .when(self.prefs.status_bar.show_bar, |d| {
                 d.child(self.status(p, radii, cx))
             })
@@ -4621,18 +4878,15 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn official_full_logo_asset_is_embedded_and_intact() {
-        let bytes = Assets
-            .load("full.svg")
-            .expect("Assets::load should not error")
-            .expect("full.svg must be embedded in Assets");
-        let svg_text = std::str::from_utf8(&bytes).expect("full.svg must be valid UTF-8");
-        assert!(svg_text.starts_with("<svg "));
-        assert!(svg_text.contains("#37b8ef"));
-        assert!(svg_text.contains("#7864df"));
-        assert!(svg_text.contains("#f3a63b"));
-        assert!(svg_text.contains("#35c49a"));
-        assert!(svg_text.contains("#ffffff"));
+    fn official_logo_assets_are_embedded_and_intact() {
+        for path in ["clipx.svg", "simple.svg"] {
+            let bytes = Assets
+                .load(path)
+                .expect("Assets::load should not error")
+                .expect("logo must be embedded in Assets");
+            let svg_text = std::str::from_utf8(&bytes).expect("logo must be valid UTF-8");
+            assert!(svg_text.starts_with("<svg "), "{path}");
+        }
     }
 
     #[::core::prelude::v1::test]

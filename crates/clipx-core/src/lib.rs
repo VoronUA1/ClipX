@@ -74,7 +74,37 @@ fn default_true() -> bool {
 pub const DEFAULT_PRIMARY_FONT: &str = "JetBrains Mono";
 pub const DEFAULT_SECONDARY_FONT: &str = "Adwaita Mono";
 pub const MONO_FONT: &str = "Adwaita Mono";
-pub const AVAILABLE_FONTS: &[&str] = &["JetBrains Mono", "Adwaita Mono", "Noto Sans", "Inter"];
+/// Base interface text size in pixels; every other text size scales proportionally.
+pub const DEFAULT_UI_FONT_SIZE: u32 = 14;
+pub const MIN_UI_FONT_SIZE: u32 = 12;
+pub const MAX_UI_FONT_SIZE: u32 = 20;
+
+pub fn normalize_ui_font_size(size: u32) -> u32 {
+    size.clamp(MIN_UI_FONT_SIZE, MAX_UI_FONT_SIZE)
+}
+
+/// Where the main navigation lives. `Vertical` (the sidebar) is the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NavigationLayout {
+    #[default]
+    Vertical,
+    Horizontal,
+}
+
+fn default_ui_font_size() -> u32 {
+    DEFAULT_UI_FONT_SIZE
+}
+pub const AVAILABLE_FONTS: &[&str] = &[
+    "JetBrains Mono",
+    "Adwaita Mono",
+    "Noto Sans",
+    "Inter",
+    "Manrope",
+    "DM Sans",
+    "Plus Jakarta Sans",
+    "Source Sans 3",
+    "IBM Plex Sans",
+];
 
 pub fn normalize_font_family(name: &str, default: &'static str) -> &'static str {
     let trimmed = name.trim();
@@ -424,7 +454,6 @@ pub struct Settings {
     pub video: String,
     pub audio: String,
     pub quality: u32,
-    pub clipboard: bool,
     #[serde(default = "default_true")]
     pub auto_paste_links: bool,
     pub notifications: bool,
@@ -438,6 +467,12 @@ pub struct Settings {
     pub primary_font: String,
     #[serde(default = "default_secondary_font")]
     pub secondary_font: String,
+    #[serde(default = "default_ui_font_size")]
+    pub ui_font_size: u32,
+    #[serde(default)]
+    pub navigation_layout: NavigationLayout,
+    #[serde(default)]
+    pub show_menu_bar: bool,
     pub reduce: bool,
     pub minimize: bool,
     #[serde(default = "default_true")]
@@ -522,7 +557,6 @@ impl Default for Settings {
             video: "mp4".into(),
             audio: "mp3".into(),
             quality: 1080,
-            clipboard: false,
             auto_paste_links: true,
             notifications: true,
             notification_prefs: NotificationPrefs::default(),
@@ -531,6 +565,9 @@ impl Default for Settings {
             accent: String::new(),
             primary_font: default_primary_font(),
             secondary_font: default_secondary_font(),
+            ui_font_size: default_ui_font_size(),
+            navigation_layout: NavigationLayout::Vertical,
+            show_menu_bar: false,
             reduce: false,
             minimize: false,
             open_on_double_click: true,
@@ -1799,6 +1836,18 @@ mod tests {
     }
 
     #[test]
+    fn ui_font_size_defaults_and_clamps() {
+        let legacy: Settings = serde_json::from_str(r#"{"theme":"default-dark"}"#).unwrap();
+        assert_eq!(legacy.ui_font_size, DEFAULT_UI_FONT_SIZE);
+        // Upgrading users keep the sidebar and no menu bar.
+        assert_eq!(legacy.navigation_layout, NavigationLayout::Vertical);
+        assert!(!legacy.show_menu_bar);
+        assert_eq!(normalize_ui_font_size(2), MIN_UI_FONT_SIZE);
+        assert_eq!(normalize_ui_font_size(99), MAX_UI_FONT_SIZE);
+        assert_eq!(normalize_ui_font_size(16), 16);
+    }
+
+    #[test]
     fn font_preferences_default_deserialize_and_validate() {
         let defaults = Settings::default();
         assert_eq!(defaults.primary_font, DEFAULT_PRIMARY_FONT);
@@ -1818,6 +1867,22 @@ mod tests {
             normalize_font_family("Inter", DEFAULT_SECONDARY_FONT),
             "Inter"
         );
+        for family in [
+            "Manrope",
+            "DM Sans",
+            "Plus Jakarta Sans",
+            "Source Sans 3",
+            "IBM Plex Sans",
+        ] {
+            assert_eq!(normalize_font_family(family, DEFAULT_PRIMARY_FONT), family);
+            assert_eq!(
+                normalize_font_family(&family.to_lowercase(), DEFAULT_SECONDARY_FONT),
+                family
+            );
+        }
+        // New fonts must not change the shipped defaults.
+        assert_eq!(DEFAULT_PRIMARY_FONT, "JetBrains Mono");
+        assert_eq!(DEFAULT_SECONDARY_FONT, "Adwaita Mono");
         assert_eq!(
             normalize_font_family("NonExistentFont", DEFAULT_PRIMARY_FONT),
             DEFAULT_PRIMARY_FONT

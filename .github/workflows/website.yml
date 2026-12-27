@@ -6,6 +6,7 @@ on:
     paths:
       - "website/**"
       - "assets/icons/app/clipx.svg"
+      - "assets/icons/app/icon.svg"
       - "assets/icons/app/simple.svg"
       - "assets/fonts/jetbrains-mono/**"
       - ".github/workflows/website.yml"
@@ -13,6 +14,7 @@ on:
     paths:
       - "website/**"
       - "assets/icons/app/clipx.svg"
+      - "assets/icons/app/icon.svg"
       - "assets/icons/app/simple.svg"
       - "assets/fonts/jetbrains-mono/**"
       - ".github/workflows/website.yml"
@@ -61,7 +63,7 @@ jobs:
             test -s "website/public/assets/preview-${theme}.png"
           done
           cmp -s assets/icons/app/clipx.svg website/public/assets/clipx.svg
-          cmp -s assets/icons/app/clipx.svg website/public/favicon.svg
+          cmp -s assets/icons/app/icon.svg website/public/favicon.svg
           cmp -s assets/icons/app/simple.svg website/public/assets/simple.svg
           cmp -s assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf website/public/fonts/JetBrainsMono-Regular.ttf
           cmp -s assets/fonts/jetbrains-mono/JetBrainsMono-SemiBold.ttf website/public/fonts/JetBrainsMono-SemiBold.ttf

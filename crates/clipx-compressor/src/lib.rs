@@ -1182,6 +1182,11 @@ pub fn start_compressor(
                                 if existing.contains(&path) {
                                     continue;
                                 }
+                                // Defense in depth: only video/audio may enter, whatever the caller.
+                                if let Err(reason) = clipx_media::check_media_input(&path) {
+                                    let _ = ev_tx.try_send(CompressorEvent::Error(reason.message(&path)));
+                                    continue;
+                                }
                                 match probe_media(&state.settings.binaries, &state.settings.ffprobe_path, &path).await {
                                     Ok(mut info) => {
                                         let kind = CompressKind::from_source(&info);

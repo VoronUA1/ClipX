@@ -15,3 +15,10 @@ Distributed packages bundle or rely on the following open-source projects:
 - Lucide Icons (ISC) — https://lucide.dev
 - JetBrains Mono (SIL OFL 1.1) — https://www.jetbrains.com/lp/mono/
 - Adwaita Mono (SIL OFL 1.1) — https://gitlab.gnome.org/GNOME/adwaita-fonts
+- Noto Sans (SIL OFL 1.1) — https://github.com/notofonts/latin-greek-cyrillic
+- Inter (SIL OFL 1.1) — https://github.com/rsms/inter
+- Manrope (SIL OFL 1.1) — https://github.com/googlefonts/manrope
+- DM Sans (SIL OFL 1.1) — https://github.com/googlefonts/dm-fonts
+- Plus Jakarta Sans (SIL OFL 1.1) — https://github.com/tokotype/PlusJakartaSans
+- Source Sans 3 (SIL OFL 1.1) — https://github.com/adobe-fonts/source-sans
+- IBM Plex Sans (SIL OFL 1.1) — https://github.com/IBM/plex

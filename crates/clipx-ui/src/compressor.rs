@@ -1,4 +1,5 @@
 use super::*;
+use crate::tool_layout::{self, ListPanel, ToolPanelState};
 use clipx_compressor::{
     COMPRESS_AUDIO_BITRATES, COMPRESS_AUDIO_CODECS, COMPRESS_IMAGE_FORMATS,
     COMPRESS_IMAGE_RESOLUTIONS, COMPRESS_PRESETS, COMPRESS_SAMPLE_RATES,
@@ -8,7 +9,6 @@ use clipx_compressor::{
 };
 use clipx_core::AccelMode;
 use clipx_media::{FfmpegCapabilities, RESOLUTION_OPTIONS, VIDEO_FPS_OPTIONS};
-use gpui::ExternalPaths;
 
 pub(crate) struct CompressorUi {
     pub tx: async_channel::Sender<CompressorRequest>,
@@ -21,6 +21,9 @@ pub(crate) struct CompressorUi {
     pub progress_fading: bool,
     pub was_compressing: bool,
     pub progress_timer: Option<Task<()>>,
+    panel: ToolPanelState,
+    /// Last configured file, still drawn while its settings panel slides away.
+    shown: std::cell::RefCell<Option<CompressorJob>>,
 }
 
 impl CompressorUi {
@@ -41,11 +44,18 @@ impl CompressorUi {
             progress_fading: false,
             was_compressing: false,
             progress_timer: None,
+            panel: ToolPanelState::default(),
+            shown: Default::default(),
         }
     }
 
     pub fn send(&self, req: CompressorRequest) {
         let _ = self.tx.try_send(req);
+    }
+
+    /// Clears the selection, returning whether there was one.
+    pub(crate) fn deselect(&mut self) -> bool {
+        self.selected.take().is_some()
     }
 
     pub fn active_count(&self) -> usize {
@@ -131,51 +141,6 @@ fn format_cmp_meta(job: &CompressorJob) -> String {
         parts.push(library::format_bytes(s.size_bytes));
     }
     parts.join(" · ")
-}
-
-fn cmp_select_button(
-    id: &'static str,
-    label: String,
-    p: Palette,
-    builder: impl Fn(
-        gpui_component::menu::PopupMenu,
-        &mut Window,
-        &mut Context<gpui_component::menu::PopupMenu>,
-    ) -> gpui_component::menu::PopupMenu
-    + 'static,
-) -> AnyElement {
-    Button::new(id)
-        .outline()
-        .w_full()
-        .h(px(34.))
-        .px_3()
-        .rounded(px(7.))
-        .bg(p.bg)
-        .text_color(p.text)
-        .child(
-            row()
-                .w_full()
-                .justify_between()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(13.))
-                        .text_color(p.text)
-                        .child(label),
-                )
-                .child(
-                    icon("chevron-down")
-                        .size(px(14.))
-                        .flex_shrink_0()
-                        .text_color(p.dim),
-                ),
-        )
-        .dropdown_menu_with_anchor(Anchor::TopRight, builder)
-        .into_any_element()
 }
 
 struct CompressorMenuData {
@@ -533,12 +498,14 @@ impl Screen {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (accepted, rejected) =
+            clipx_media::partition_media_inputs(paths.into_iter().filter(|p| p.is_file()));
+        if let Some(msg) = clipx_media::media_input_rejection_notice(&rejected) {
+            self.show_notice(msg, w, cx);
+        }
         let mut to_add = Vec::new();
         let mut existing_id = None;
-        for path in paths {
-            if !path.is_file() {
-                continue;
-            }
+        for path in accepted {
             if let Some(found) = self.compressor.jobs.iter().find(|j| j.source.path == path) {
                 existing_id.get_or_insert(found.id);
                 continue;
@@ -562,15 +529,11 @@ impl Screen {
         cx.notify();
     }
 
-    fn pick_compressor_files(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let prompt = crate::prompt_for_paths_native(
+    pub(crate) fn pick_compressor_files(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let prompt = crate::prompt_for_media_files_native(
             w,
-            PathPromptOptions {
-                files: true,
-                directories: false,
-                multiple: true,
-                prompt: Some(i18n::t("cmp-file-picker-title").into()),
-            },
+            true,
+            Some(i18n::t("cmp-file-picker-title").into()),
             cx,
         );
         cx.spawn_in(w, async move |this, cx| {
@@ -617,7 +580,12 @@ impl Screen {
     ) -> AnyElement {
         let cmp = &self.compressor;
         let caps = &cmp.caps;
-        let two_cols = main_w >= 640.;
+        let narrow = tool_layout::is_narrow(main_w);
+        let list_w = if narrow || cmp.selected.is_none() {
+            main_w
+        } else {
+            main_w - tool_layout::panel_width()
+        };
 
         let query = if self.searching {
             self.search.read(cx).value().trim().to_lowercase()
@@ -633,323 +601,161 @@ impl Screen {
                     || j.source.ext.to_lowercase().contains(&query)
             })
             .collect();
-
-        let total_jobs = cmp.jobs.len();
-        let done_jobs = cmp
-            .jobs
-            .iter()
-            .filter(|j| j.state == CompressorState::Completed)
-            .count();
-        let active_jobs = cmp.active_count();
-        let ready_jobs = cmp
-            .jobs
-            .iter()
-            .filter(|j| {
-                j.availability == Availability::Available
-                    && matches!(
-                        j.state,
-                        CompressorState::Pending
-                            | CompressorState::Failed
-                            | CompressorState::Cancelled
-                    )
-            })
-            .count();
-        let _ = (
-            done_jobs,
-            ready_jobs,
-            cmp.progress_visible,
-            cmp.progress_fading,
-        );
-        let has_completed = cmp.jobs.iter().any(|j| {
-            matches!(
-                j.state,
-                CompressorState::Completed | CompressorState::Cancelled
-            )
-        });
-        let selected_job = visible_jobs
+        let selected = visible_jobs
             .iter()
             .copied()
             .find(|j| Some(j.id) == cmp.selected);
-
-        let is_empty = total_jobs == 0;
-        let expansion = if is_empty { 1. } else { 0. };
-        let drop_border = if cmp.drag_active { p.accent } else { p.line };
-        let drop_bg = if cmp.drag_active {
-            p.accent.opacity(0.08)
-        } else {
-            p.rail
+        let total = cmp.jobs.len();
+        let active = cmp.active_count();
+        let in_state = |state| cmp.jobs.iter().filter(|j| j.state == state).count();
+        let completed = in_state(CompressorState::Completed);
+        let clearable = completed + in_state(CompressorState::Cancelled) > 0;
+        let startable = |j: &CompressorJob| {
+            j.availability == Availability::Available
+                && matches!(
+                    j.state,
+                    CompressorState::Pending | CompressorState::Failed | CompressorState::Cancelled
+                )
         };
-        let drop_zone = col()
-            .id("cmp-drop-zone")
-            .w_full()
-            .flex_shrink_0()
-            .px_5()
-            .justify_center()
-            .items_center()
-            .rounded(px(10.))
-            .border_1()
-            .border_dashed()
-            .border_color(drop_border)
-            .bg(drop_bg)
-            .on_drag_move::<ExternalPaths>(cx.listener(|s, _, _, cx| {
-                if !s.compressor.drag_active {
-                    s.compressor.drag_active = true;
-                    cx.notify();
-                }
-            }))
-            .on_drop::<ExternalPaths>(cx.listener(|s, paths: &ExternalPaths, w, cx| {
-                s.compressor.drag_active = false;
-                s.add_files_to_compressor(paths.paths().to_vec(), false, w, cx);
-                cx.notify();
-            }))
-            .child(
-                row()
-                    .justify_center()
-                    .rounded(px(9.))
-                    .bg(p.hover)
-                    .text_color(if cmp.drag_active { p.accent } else { p.dim })
-                    .with_spring(
-                        "compressor-drop-icon",
-                        section_spring(expansion, self.prefs.reduce),
-                        |d, t| {
-                            let t = t.clamp(0., 1.);
-                            d.size(px(34. + 10. * t))
-                                .child(icon("minimize-2").size(px(16. + 4. * t)))
-                        },
-                    ),
-            )
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(14.))
-                    .text_color(p.text)
-                    .child(i18n::t("cmp-drop-title")),
-            )
-            .child(
-                caption(i18n::t("cmp-drop-desc"), p)
-                    .max_w(px(460.))
-                    .whitespace_normal()
-                    .text_center(),
-            )
-            .child(
-                div().pt(px(4.)).child(
-                    Button::new("cmp-add-files")
-                        .outline()
-                        .h(px(34.))
-                        .px_4()
-                        .rounded(px(7.))
-                        .bg(p.bg)
-                        .text_color(p.text)
-                        .icon(icon("plus").size(px(14.)).text_color(p.accent))
-                        .label(i18n::t("cmp-add-files"))
-                        .on_click(cx.listener(|s, _, w, cx| s.pick_compressor_files(w, cx))),
-                ),
-            );
 
-        let ffmpeg_banner = (!caps.available).then(|| {
-            row()
-                .w_full()
-                .flex_shrink_0()
-                .gap(px(8.))
+        let clear_completed = clearable.then(|| {
+            Button::new("cmp-clear")
+                .ghost()
+                .h(rem_px(30.))
                 .px_3()
-                .py(px(10.))
-                .rounded(px(8.))
-                .bg(p.bad.opacity(0.10))
-                .border_1()
-                .border_color(p.bad.opacity(0.28))
-                .child(
-                    icon("circle-alert")
-                        .size(px(15.))
-                        .flex_shrink_0()
-                        .text_color(p.bad),
-                )
-                .child(
-                    caption(i18n::t("cmp-ffmpeg-unavailable"), p)
-                        .text_size(px(12.))
-                        .text_color(p.bad)
-                        .whitespace_normal(),
-                )
-        });
-
-        let queue_section: Option<AnyElement> = (!is_empty).then(|| {
-            let header = row()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    row()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(13.5))
-                                .text_color(p.text)
-                                .child(i18n::t("cmp-queue-title")),
-                        )
-                        .child(
-                            div()
-                                .px(px(7.))
-                                .py(px(1.))
-                                .rounded_full()
-                                .bg(p.badge_bg)
-                                .text_size(px(11.))
-                                .text_color(p.badge_text)
-                                .child(total_jobs.to_string()),
-                        ),
-                )
-                .when(has_completed, |d| {
-                    d.child(
-                        Button::new("cmp-clear")
-                            .ghost()
-                            .h(px(28.))
-                            .px(px(10.))
-                            .rounded(px(6.))
-                            .icon(icon("eraser").size(px(13.)))
-                            .label(i18n::t("cmp-clear-completed"))
-                            .on_click(cx.listener(|s, _, _, _| {
-                                s.compressor.send(CompressorRequest::ClearCompleted);
-                            })),
-                    )
-                });
-
-            let rows: Vec<AnyElement> = visible_jobs
-                .iter()
-                .map(|job| self.compressor_job_row(job, main_w, p, cx))
-                .collect();
-
-            col()
-                .w_full()
-                .flex_shrink_0()
-                .gap(px(8.))
-                .child(div().w_full().px_5().child(header))
-                .child(
-                    col()
-                        .w_full()
-                        .border_t_1()
-                        .border_color(p.line.opacity(0.55))
-                        .on_drop::<ExternalPaths>(cx.listener(|s, paths: &ExternalPaths, w, cx| {
-                            s.compressor.drag_active = false;
-                            s.add_files_to_compressor(paths.paths().to_vec(), false, w, cx);
-                            cx.notify();
-                        }))
-                        .children(rows),
-                )
+                .rounded_full()
+                .icon(icon("eraser").size(px(13.)))
+                .label(i18n::t("cmp-clear-completed"))
+                .on_click(cx.listener(|s, _, _, _| {
+                    s.compressor.send(CompressorRequest::ClearCompleted);
+                }))
                 .into_any_element()
         });
+        let list = tool_layout::list_panel(
+            ListPanel {
+                id: "cmp-list",
+                title: i18n::t("cmp-queue-title"),
+                total,
+                rows: visible_jobs
+                    .iter()
+                    .map(|job| self.compressor_job_row(job, list_w, p, cx))
+                    .collect(),
+                clear_completed,
+                add_label: i18n::t("cmp-add-files"),
+                drop_icon: "minimize-2",
+                drop_title: i18n::t("cmp-drop-title"),
+                drop_desc: i18n::t("cmp-drop-desc"),
+                drag_active: |s| &mut s.compressor.drag_active,
+                pick_files: Screen::pick_compressor_files,
+                add_files: Screen::add_files_to_compressor,
+            },
+            cmp.drag_active,
+            p,
+            cx,
+        );
 
-        let selected_panel = selected_job.map(|job| self.compressor_settings(job, two_cols, p, cx));
+        if let Some(job) = selected {
+            *cmp.shown.borrow_mut() = Some(job.clone());
+        }
+        let settings = cmp.shown.borrow().as_ref().map(|job| {
+            let (sections, destination) = self.compressor_settings(job, p, cx);
+            tool_layout::settings_panel(
+                narrow,
+                &cmp.panel,
+                |s| &mut s.compressor.panel,
+                sections,
+                destination,
+                p,
+                cx,
+            )
+        });
+        let panel = tool_layout::reveal(
+            "cmp-panel-reveal",
+            narrow,
+            cmp.panel.collapsed,
+            selected.is_some(),
+            self.prefs.reduce,
+            settings,
+        );
 
-        let can_compress_sel = caps.available
-            && selected_job
-                .is_some_and(|j| !j.state.is_active() && j.availability == Availability::Available);
-        let can_compress_all = caps.available
-            && cmp.jobs.iter().any(|j| {
-                j.availability == Availability::Available
-                    && matches!(
-                        j.state,
-                        CompressorState::Pending
-                            | CompressorState::Failed
-                            | CompressorState::Cancelled
-                    )
-            });
-        let footer = tool_action_bar(p)
-            .when(active_jobs > 0, |d| {
-                d.child(
+        let footer = (total > 0).then(|| {
+            let mut actions = Vec::new();
+            if active > 0 {
+                actions.push(
                     Button::new("cmp-cancel-all")
-                        .outline()
-                        .h(px(34.))
-                        .px_3()
-                        .rounded(px(7.))
+                        .ghost()
+                        .h(rem_px(34.))
+                        .px_4()
+                        .rounded_full()
                         .icon(icon("circle-stop").size(px(14.)))
                         .label(i18n::t("cmp-cancel-all"))
                         .on_click(cx.listener(|s, _, _, _| {
                             s.compressor.send(CompressorRequest::CancelAll);
-                        })),
-                )
-            })
-            .child(
+                        }))
+                        .into_any_element(),
+                );
+            }
+            actions.push(
                 Button::new("cmp-start-selected")
                     .outline()
-                    .h(px(34.))
-                    .px_3()
-                    .rounded(px(7.))
-                    .disabled(!can_compress_sel)
+                    .h(rem_px(34.))
+                    .px_4()
+                    .rounded_full()
+                    .disabled(
+                        !caps.available
+                            || !selected.is_some_and(|j| {
+                                !j.state.is_active() && j.availability == Availability::Available
+                            }),
+                    )
                     .label(i18n::t("cmp-compress-selected"))
                     .on_click(cx.listener(|s, _, _, _| {
                         if let Some(id) = s.compressor.selected {
                             s.compressor.start_one(id);
                         }
-                    })),
-            )
-            .child(
+                    }))
+                    .into_any_element(),
+            );
+            actions.push(
                 Button::new("cmp-start-all")
                     .primary()
-                    .h(px(34.))
+                    .h(rem_px(34.))
                     .px_4()
-                    .rounded(px(7.))
-                    .disabled(!can_compress_all)
+                    .rounded_full()
+                    .disabled(!caps.available || !cmp.jobs.iter().any(startable))
                     .icon(icon("minimize-2").size(px(14.)))
                     .label(i18n::t("cmp-compress-all"))
                     .on_click(cx.listener(|s, _, _, _| {
                         s.compressor.send(CompressorRequest::StartAll);
-                    })),
+                    }))
+                    .into_any_element(),
             );
-
-        let body_scroll = col()
-            .id("cmp-page-scroll")
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .pt_4()
-            .pb_5()
-            .gap_4()
-            .child(
-                div()
-                    .w_full()
-                    .px_5()
-                    .flex()
-                    .flex_col()
-                    .when(is_empty, |d| d.flex_1())
-                    .child(drop_zone.with_spring(
-                        "compressor-drop-height",
-                        section_spring(expansion, self.prefs.reduce),
-                        |d, expansion| {
-                            let t = expansion.clamp(0., 1.);
-                            d.min_h(relative(t))
-                                .py(px(18. + 12. * t))
-                                .gap(px(6. + 4. * t))
-                        },
-                    )),
+            tool_layout::action_bar(
+                total,
+                active,
+                completed,
+                in_state(CompressorState::Failed),
+                None,
+                actions,
+                p,
             )
-            .when_some(queue_section, |d, q| d.child(q))
-            .when_some(selected_panel, |d, (cmp_card, settings_card, dest_card)| {
-                d.child(div().w_full().px_5().child(cmp_card))
-                    .child(div().w_full().px_5().child(settings_card))
-                    .child(div().w_full().px_5().child(dest_card))
-            })
-            .overflow_y_scrollbar();
+        });
 
-        col()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .when_some(ffmpeg_banner, |d, b| {
-                d.child(div().flex_shrink_0().px_5().pt_4().child(b))
-            })
-            .child(body_scroll)
-            .when(!is_empty, |d| d.child(footer))
-            .into_any_element()
+        tool_layout::tool_page(
+            narrow,
+            (!caps.available).then(|| i18n::t("cmp-ffmpeg-unavailable")),
+            list,
+            Some(panel),
+            footer,
+            p,
+        )
     }
 
     fn compressor_settings(
         &self,
         job: &CompressorJob,
-        two_cols: bool,
         p: Palette,
         cx: &Context<Self>,
-    ) -> (AnyElement, AnyElement, AnyElement) {
+    ) -> (Vec<AnyElement>, AnyElement) {
         let id = job.id;
         let kind = job.kind;
         let cfg = &job.config;
@@ -958,7 +764,7 @@ impl Screen {
         let weak = cx.weak_entity();
         let locked = job.state.is_active();
 
-        // 1. File Size Comparison card
+        // Size estimate
         let orig_bytes = source.size_bytes;
         let est = estimate_compressed_size(source, cfg);
         let (est_size_str, est_red_str) = match est {
@@ -1025,102 +831,43 @@ impl Screen {
             None => (i18n::t("cmp-pending-final"), "—".into(), p.dim),
         };
 
-        let stat_cell = |label: String, value: String, color: Hsla| -> AnyElement {
-            col()
-                .flex_1()
-                .min_w(px(120.))
-                .gap(px(3.))
-                .p_3()
-                .rounded(px(8.))
-                .bg(p.bg)
-                .border_1()
-                .border_color(p.line)
-                .child(caption(label, p).text_size(px(11.)))
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color)
-                        .truncate()
-                        .child(value),
-                )
-                .into_any_element()
-        };
-
-        let comparison_card = col()
-            .w_full()
-            .flex_shrink_0()
-            .p_4()
-            .gap_3()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(p.line)
-            .bg(p.rail)
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(13.5))
-                    .text_color(p.text)
-                    .child(i18n::t("cmp-comparison-title")),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(stat_cell(
-                        i18n::t("cmp-original-size"),
-                        library::format_bytes(orig_bytes),
-                        p.text,
-                    ))
-                    .child(stat_cell(
-                        i18n::t("cmp-estimated-size"),
-                        est_size_str,
-                        p.text,
-                    ))
-                    .child(stat_cell(
-                        i18n::t("cmp-estimated-reduction"),
-                        est_red_str,
-                        p.dim,
-                    ))
-                    .child(stat_cell(
-                        i18n::t("cmp-final-size"),
-                        final_size_str,
-                        actual_color,
-                    ))
-                    .child(stat_cell(
-                        i18n::t("cmp-actual-reduction"),
-                        actual_red_str,
-                        actual_color,
-                    )),
-            )
-            .into_any_element();
+        let mut estimate_rows = vec![
+            tool_layout::info_row(
+                i18n::t("cmp-original-size"),
+                library::format_bytes(orig_bytes),
+                p.text,
+            ),
+            tool_layout::info_row(i18n::t("cmp-estimated-size"), est_size_str, p.text),
+            tool_layout::info_row(i18n::t("cmp-estimated-reduction"), est_red_str, p.dim),
+        ];
+        if job.final_size_bytes.is_some() {
+            estimate_rows.push(tool_layout::info_row(
+                i18n::t("cmp-final-size"),
+                final_size_str,
+                actual_color,
+            ));
+            estimate_rows.push(tool_layout::info_row(
+                i18n::t("cmp-actual-reduction"),
+                actual_red_str,
+                actual_color,
+            ));
+        }
 
         // 2. Settings card
-        let field_cell = |label: String, control: AnyElement, note: Option<String>| -> AnyElement {
-            col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(5.))
-                .child(
-                    caption(label, p)
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.dim),
-                )
-                .child(control)
-                .when_some(note, |d, n| {
-                    d.child(caption(n, p).text_size(px(10.5)).whitespace_normal())
-                })
-                .into_any_element()
+        let field_cell = |label: String, control: AnyElement, note: Option<String>| {
+            tool_layout::setting_row(label, control, note, p)
         };
 
-        let mut fields: Vec<AnyElement> = Vec::new();
+        let mut compression: Vec<AnyElement> = Vec::new();
+        let mut video: Vec<AnyElement> = Vec::new();
+        let mut audio: Vec<AnyElement> = Vec::new();
+        let mut image: Vec<AnyElement> = Vec::new();
+        let mut advanced: Vec<AnyElement> = Vec::new();
         {
             let w_m = weak.clone();
             let cur_mode = cfg.mode;
             let src_clone = source.clone();
-            let dd = cmp_select_button(
+            let dd = tool_layout::select(
                 "cmp-mode-dd",
                 cmp_mode_label(cur_mode),
                 p,
@@ -1147,45 +894,22 @@ impl Screen {
                     m
                 },
             );
-            fields.push(field_cell(i18n::t("cmp-mode"), dd, None));
+            compression.push(field_cell(i18n::t("cmp-mode"), dd, None));
         }
 
         type ToggleFn = Box<dyn Fn(&mut Screen, bool, &mut Context<Screen>)>;
-        let toggle_cell = |tid: &'static str, label: String, checked: bool, on_change: ToggleFn| {
-            row()
-                .flex_1()
-                .min_w_0()
-                .min_h(px(32.))
-                .px_3()
-                .py_2()
-                .rounded(px(7.))
-                .border_1()
-                .border_color(p.line)
-                .bg(p.bg)
-                .justify_between()
-                .items_center()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(12.5))
-                        .text_color(p.text)
-                        .child(label),
-                )
-                .child(
-                    gpui_component::switch::Switch::new(tid)
-                        .checked(checked)
-                        .disabled(locked)
-                        .color(p.accent)
-                        .on_change(cx.listener(move |s, v: &bool, _, cx| {
-                            on_change(s, *v, cx);
-                            cx.notify();
-                        })),
-                )
-                .into_any_element()
+        let toggle = |tid: &'static str, label: String, checked: bool, on_change: ToggleFn| {
+            let control = gpui_component::switch::Switch::new(tid)
+                .checked(checked)
+                .disabled(locked)
+                .color(p.accent)
+                .on_change(cx.listener(move |s, v: &bool, _, cx| {
+                    on_change(s, *v, cx);
+                    cx.notify();
+                }))
+                .into_any_element();
+            tool_layout::setting_row(label, control, None, p)
         };
-        let mut toggles: Vec<AnyElement> = Vec::new();
 
         match kind {
             CompressKind::Video => {
@@ -1196,9 +920,9 @@ impl Screen {
                 } else {
                     cur_vc.to_uppercase()
                 };
-                fields.push(field_cell(
+                advanced.push(field_cell(
                     i18n::t("cmp-video-codec"),
-                    cmp_select_button("cmp-vc-dd", vc_lbl, p, move |mut m, _, _| {
+                    tool_layout::select("cmp-vc-dd", vc_lbl, p, move |mut m, _, _| {
                         for &vc in COMPRESS_VIDEO_CODECS {
                             let lbl = if vc == "auto" {
                                 i18n::t("cmp-auto")
@@ -1225,9 +949,9 @@ impl Screen {
 
                 let cur_crf = cfg.video_crf.unwrap_or(26);
                 let w_crf = weak.clone();
-                fields.push(field_cell(
+                compression.push(field_cell(
                     i18n::t("cmp-crf"),
-                    cmp_select_button(
+                    tool_layout::select(
                         "cmp-crf-dd",
                         format!("CRF {cur_crf}"),
                         p,
@@ -1263,9 +987,9 @@ impl Screen {
                     cur_vb.clone()
                 };
                 let w_vb = weak.clone();
-                fields.push(field_cell(
+                advanced.push(field_cell(
                     i18n::t("cmp-video-bitrate"),
-                    cmp_select_button("cmp-vb-dd", vb_lbl, p, move |mut m, _, _| {
+                    tool_layout::select("cmp-vb-dd", vb_lbl, p, move |mut m, _, _| {
                         for &br in COMPRESS_VIDEO_BITRATES {
                             let lbl = if br == "original" {
                                 i18n::t("cmp-auto")
@@ -1296,9 +1020,9 @@ impl Screen {
                     .map(|v| format!("{v:.0} MB"))
                     .unwrap_or_else(|| i18n::t("cmp-target-size-none"));
                 let w_ts = weak.clone();
-                fields.push(field_cell(
+                compression.push(field_cell(
                     i18n::t("cmp-target-size"),
-                    cmp_select_button("cmp-ts-dd", ts_lbl, p, move |mut m, _, _| {
+                    tool_layout::select("cmp-ts-dd", ts_lbl, p, move |mut m, _, _| {
                         for opt in [
                             None,
                             Some(5.0f32),
@@ -1335,9 +1059,9 @@ impl Screen {
                     format!("{cur_res}p")
                 };
                 let w_res = weak.clone();
-                fields.push(field_cell(
+                video.push(field_cell(
                     i18n::t("cmp-resolution"),
-                    cmp_select_button("cmp-res-dd", res_lbl, p, move |mut m, _, _| {
+                    tool_layout::select("cmp-res-dd", res_lbl, p, move |mut m, _, _| {
                         for &opt in RESOLUTION_OPTIONS {
                             let lbl = if opt == "original" {
                                 i18n::t("cmp-original")
@@ -1369,9 +1093,9 @@ impl Screen {
                     format!("{cur_fps} FPS")
                 };
                 let w_fps = weak.clone();
-                fields.push(field_cell(
+                video.push(field_cell(
                     i18n::t("cmp-fps"),
-                    cmp_select_button("cmp-fps-dd", fps_lbl, p, move |mut m, _, _| {
+                    tool_layout::select("cmp-fps-dd", fps_lbl, p, move |mut m, _, _| {
                         for &opt in VIDEO_FPS_OPTIONS {
                             let lbl = if opt == "original" {
                                 i18n::t("cmp-original")
@@ -1398,9 +1122,9 @@ impl Screen {
 
                 let cur_pr = cfg.encoder_preset.clone();
                 let w_pr = weak.clone();
-                fields.push(field_cell(
+                advanced.push(field_cell(
                     i18n::t("cmp-preset"),
-                    cmp_select_button("cmp-preset-dd", cur_pr.clone(), p, move |mut m, _, _| {
+                    tool_layout::select("cmp-preset-dd", cur_pr.clone(), p, move |mut m, _, _| {
                         for &pr in COMPRESS_PRESETS {
                             let w = w_pr.clone();
                             m = m.item(PopupMenuItem::new(pr).checked(cur_pr == pr).on_click(
@@ -1427,9 +1151,9 @@ impl Screen {
                     other => other.to_uppercase(),
                 };
                 let w_ac = weak.clone();
-                fields.push(field_cell(
+                audio.push(field_cell(
                     i18n::t("cmp-audio-codec"),
-                    cmp_select_button("cmp-vac-dd", ac_lbl, p, move |mut m, _, _| {
+                    tool_layout::select("cmp-vac-dd", ac_lbl, p, move |mut m, _, _| {
                         for &ac in COMPRESS_VIDEO_AUDIO_CODECS {
                             let lbl = match ac {
                                 "copy" => i18n::t("cmp-copy"),
@@ -1465,9 +1189,9 @@ impl Screen {
                         &[("backends", backends.join(", ").into())],
                     )
                 };
-                fields.push(field_cell(
+                advanced.push(field_cell(
                     i18n::t("cmp-accel-mode"),
-                    cmp_select_button(
+                    tool_layout::select(
                         "cmp-acc-dd",
                         cmp_accel_label(cur_acc),
                         p,
@@ -1492,13 +1216,13 @@ impl Screen {
                     Some(hw_note),
                 ));
 
-                toggles.push(toggle_cell(
+                advanced.push(toggle(
                     "cmp-keep-aspect",
                     i18n::t("cmp-keep-aspect"),
                     cfg.keep_aspect,
                     Box::new(move |s, v, _| s.compressor.edit(id, |c| c.keep_aspect = v)),
                 ));
-                toggles.push(toggle_cell(
+                advanced.push(toggle(
                     "cmp-meta",
                     i18n::t("cmp-preserve-metadata"),
                     cfg.preserve_metadata,
@@ -1513,9 +1237,9 @@ impl Screen {
                     cur_ac.to_uppercase()
                 };
                 let w_ac = weak.clone();
-                fields.push(field_cell(
+                audio.push(field_cell(
                     i18n::t("cmp-audio-codec"),
-                    cmp_select_button("cmp-ac-dd", ac_lbl, p, move |mut m, _, _| {
+                    tool_layout::select("cmp-ac-dd", ac_lbl, p, move |mut m, _, _| {
                         for &ac in COMPRESS_AUDIO_CODECS {
                             let lbl = if ac == "auto" {
                                 i18n::t("cmp-auto")
@@ -1547,9 +1271,9 @@ impl Screen {
                     cur_ab.clone()
                 };
                 let w_ab = weak.clone();
-                fields.push(field_cell(
+                compression.push(field_cell(
                     i18n::t("cmp-audio-bitrate"),
-                    cmp_select_button("cmp-ab-dd", ab_lbl, p, move |mut m, _, _| {
+                    tool_layout::select("cmp-ab-dd", ab_lbl, p, move |mut m, _, _| {
                         for &br in COMPRESS_AUDIO_BITRATES {
                             let lbl = if br == "original" {
                                 i18n::t("cmp-auto")
@@ -1579,9 +1303,9 @@ impl Screen {
                     .map(|v| format!("{v} Hz"))
                     .unwrap_or_else(|| i18n::t("cmp-original"));
                 let w_sr = weak.clone();
-                fields.push(field_cell(
+                audio.push(field_cell(
                     i18n::t("cmp-sample-rate"),
-                    cmp_select_button("cmp-sr-dd", sr_lbl, p, move |mut m, _, _| {
+                    tool_layout::select("cmp-sr-dd", sr_lbl, p, move |mut m, _, _| {
                         let w0 = w_sr.clone();
                         m = m.item(
                             PopupMenuItem::new(i18n::t("cmp-original"))
@@ -1624,9 +1348,9 @@ impl Screen {
                     _ => i18n::t("cmp-original"),
                 };
                 let w_ch = weak.clone();
-                fields.push(field_cell(
+                audio.push(field_cell(
                     i18n::t("cmp-channels"),
-                    cmp_select_button("cmp-ch-dd", ch_lbl, p, move |mut m, _, _| {
+                    tool_layout::select("cmp-ch-dd", ch_lbl, p, move |mut m, _, _| {
                         for (val, key) in [
                             (None, "cmp-original"),
                             (Some(1u32), "cmp-channels-mono"),
@@ -1652,7 +1376,7 @@ impl Screen {
                     None,
                 ));
 
-                toggles.push(toggle_cell(
+                audio.push(toggle(
                     "cmp-vbr",
                     i18n::t("cmp-audio-vbr"),
                     cfg.audio_vbr,
@@ -1663,7 +1387,7 @@ impl Screen {
                         })
                     }),
                 ));
-                toggles.push(toggle_cell(
+                advanced.push(toggle(
                     "cmp-meta-a",
                     i18n::t("cmp-preserve-metadata"),
                     cfg.preserve_metadata,
@@ -1680,9 +1404,9 @@ impl Screen {
                 let w_f = weak.clone();
                 let alpha_warn =
                     (source.has_alpha && cur_fmt == "jpg").then(|| i18n::t("cmp-alpha-warning"));
-                fields.push(field_cell(
+                image.push(field_cell(
                     i18n::t("cmp-image-format"),
-                    cmp_select_button("cmp-ifmt-dd", fmt_lbl, p, move |mut m, _, _| {
+                    tool_layout::select("cmp-ifmt-dd", fmt_lbl, p, move |mut m, _, _| {
                         for &f in COMPRESS_IMAGE_FORMATS {
                             let lbl = if f == "same" {
                                 i18n::t("cmp-image-same")
@@ -1709,9 +1433,9 @@ impl Screen {
 
                 let cur_q = cfg.image_quality;
                 let w_q = weak.clone();
-                fields.push(field_cell(
+                compression.push(field_cell(
                     i18n::t("cmp-image-quality"),
-                    cmp_select_button("cmp-iq-dd", format!("{cur_q}%"), p, move |mut m, _, _| {
+                    tool_layout::select("cmp-iq-dd", format!("{cur_q}%"), p, move |mut m, _, _| {
                         for q in [95u32, 90, 85, 78, 70, 60, 50, 40] {
                             let w = w_q.clone();
                             m = m.item(
@@ -1741,9 +1465,9 @@ impl Screen {
                     format!("Max {cur_res}px")
                 };
                 let w_r = weak.clone();
-                fields.push(field_cell(
+                image.push(field_cell(
                     i18n::t("cmp-resolution"),
-                    cmp_select_button("cmp-ires-dd", res_lbl, p, move |mut m, _, _| {
+                    tool_layout::select("cmp-ires-dd", res_lbl, p, move |mut m, _, _| {
                         for &r in COMPRESS_IMAGE_RESOLUTIONS {
                             let lbl = if r == "original" {
                                 i18n::t("cmp-original")
@@ -1768,7 +1492,7 @@ impl Screen {
                     None,
                 ));
 
-                toggles.push(toggle_cell(
+                compression.push(toggle(
                     "cmp-lossless",
                     i18n::t("cmp-lossless"),
                     cfg.lossless,
@@ -1779,14 +1503,14 @@ impl Screen {
                         })
                     }),
                 ));
-                toggles.push(toggle_cell(
+                advanced.push(toggle(
                     "cmp-keep-aspect-i",
                     i18n::t("cmp-keep-aspect"),
                     cfg.keep_aspect,
                     Box::new(move |s, v, _| s.compressor.edit(id, |c| c.keep_aspect = v)),
                 ));
                 if source.has_alpha {
-                    toggles.push(toggle_cell(
+                    image.push(toggle(
                         "cmp-alpha",
                         i18n::t("cmp-preserve-transparency"),
                         cfg.preserve_transparency,
@@ -1798,158 +1522,63 @@ impl Screen {
             }
         }
 
-        let mut field_rows: Vec<AnyElement> = Vec::new();
-        if two_cols {
-            let mut it = fields.into_iter();
-            while let Some(a) = it.next() {
-                let mut r = row().w_full().items_start().gap_4().child(a);
-                if let Some(b) = it.next() {
-                    r = r.child(b);
-                } else {
-                    r = r.child(div().flex_1().min_w_0());
-                }
-                field_rows.push(r.into_any_element());
-            }
-        } else {
-            field_rows.extend(fields);
-        }
-
-        let mut toggle_rows: Vec<AnyElement> = Vec::new();
-        if two_cols {
-            let mut it = toggles.into_iter();
-            while let Some(a) = it.next() {
-                let mut r = row().w_full().items_center().gap_3().child(a);
-                if let Some(b) = it.next() {
-                    r = r.child(b);
-                } else {
-                    r = r.child(div().flex_1().min_w_0());
-                }
-                toggle_rows.push(r.into_any_element());
-            }
-        } else {
-            toggle_rows.extend(toggles);
-        }
-
         let cfg_for_apply = cfg.clone();
-        let settings_card = col()
+        let apply_compatible = div()
             .w_full()
             .flex_shrink_0()
-            .p_4()
-            .gap_4()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(p.line)
-            .bg(p.rail)
+            .pt_2()
             .child(
-                row()
+                Button::new("cmp-apply-compat")
+                    .outline()
                     .w_full()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(13.5))
-                            .text_color(p.text)
-                            .child(i18n::t("cmp-settings-title")),
-                    )
-                    .child(
-                        Button::new("cmp-apply-compat")
-                            .outline()
-                            .h(px(28.))
-                            .px_3()
-                            .rounded(px(6.))
-                            .label(i18n::t("cmp-apply-compatible"))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.compressor
-                                    .send(CompressorRequest::ApplyConfigToCompatible(
-                                        kind,
-                                        Box::new(cfg_for_apply.clone()),
-                                    ));
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(col().w_full().gap_3().children(field_rows))
-            .when(!toggle_rows.is_empty(), |d| {
-                d.child(div().w_full().h(px(1.)).bg(p.line))
-                    .child(col().w_full().gap_2().children(toggle_rows))
-            })
-            .into_any_element();
-
-        // 3. Destination folder card
-        let dest_path = if cfg.output_dir.as_os_str().is_empty() {
-            clipx_platform::default_compressed_dir()
-        } else {
-            cfg.output_dir.clone()
-        };
-        let dest_display = dest_path.display().to_string();
-        let dest_open = dest_path.clone();
-        let dest_card = col()
-            .w_full()
-            .flex_shrink_0()
-            .p_4()
-            .gap_2()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(p.line)
-            .bg(p.rail)
-            .child(
-                caption(i18n::t("cmp-output-folder"), p)
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.dim),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(34.))
-                            .px_3()
-                            .rounded(px(7.))
-                            .border_1()
-                            .border_color(p.line)
-                            .bg(p.bg)
-                            .flex()
-                            .items_center()
-                            .child(caption(dest_display, p).text_color(p.text).truncate()),
-                    )
-                    .child(crate::widgets::with_tooltip(
-                        "tip-cmp-open-dest",
-                        i18n::t("cmp-open-folder"),
-                        Button::new("cmp-open-dest")
-                            .ghost()
-                            .size(px(34.))
-                            .rounded(px(7.))
-                            .border_1()
-                            .border_color(p.line)
-                            .bg(p.bg)
-                            .icon(icon("folder-open").size(px(15.)))
-                            .on_click(move |_, _, _| clipx_platform::open(dest_open.clone())),
-                    ))
-                    .child(crate::widgets::with_tooltip(
-                        "tip-cmp-browse",
-                        i18n::t("tip-choose-folder"),
-                        Button::new("cmp-browse")
-                            .outline()
-                            .size(px(34.))
-                            .flex_shrink_0()
-                            .rounded(px(7.))
-                            .bg(p.bg)
-                            .icon(icon("folder").size(px(15.)))
-                            .on_click(cx.listener(move |s, _, w, cx| {
-                                s.pick_compressor_output_dir(id, w, cx)
-                            })),
-                    )),
+                    .h(rem_px(30.))
+                    .rounded_full()
+                    .label(i18n::t("cmp-apply-compatible"))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.compressor
+                            .send(CompressorRequest::ApplyConfigToCompatible(
+                                kind,
+                                Box::new(cfg_for_apply.clone()),
+                            ));
+                        cx.notify();
+                    })),
             )
             .into_any_element();
 
-        (comparison_card, settings_card, dest_card)
+        let sections = [
+            tool_layout::section("tool-section-compression", compression, p),
+            tool_layout::section("tool-section-estimate", estimate_rows, p),
+            tool_layout::section("tool-section-video", video, p),
+            tool_layout::section("tool-section-audio", audio, p),
+            tool_layout::section("tool-section-image", image, p),
+            tool_layout::advanced_section(
+                self.compressor.panel.advanced_open,
+                |s| &mut s.compressor.panel,
+                advanced,
+                p,
+                cx,
+            ),
+            Some(apply_compatible),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+
+        let destination = tool_layout::destination(
+            "cmp-dest",
+            i18n::t("cmp-output-folder"),
+            i18n::t("cmp-open-folder"),
+            if cfg.output_dir.as_os_str().is_empty() {
+                clipx_platform::default_compressed_dir()
+            } else {
+                cfg.output_dir.clone()
+            },
+            move |s, w, cx| s.pick_compressor_output_dir(id, w, cx),
+            p,
+            cx,
+        );
+
+        (sections, destination)
     }
 
     fn compressor_job_row(
@@ -1972,16 +1601,11 @@ impl Screen {
             CompressorState::Failed => ("circle-alert", p.bad),
             CompressorState::Cancelled => ("circle-x", p.dim),
         };
-        let status_icon: AnyElement = if state == CompressorState::Compressing && !reduce {
-            icon(status_glyph)
-                .size(px(12.))
-                .text_color(status_color)
-                .with_animation(
-                    ("cmp-spin", id as usize),
-                    Animation::new(Duration::from_millis(1000)).repeat(),
-                    |i, t| i.rotate(Radians(t * std::f32::consts::TAU)),
-                )
-                .into_any_element()
+        let status_icon: AnyElement = if state == CompressorState::Compressing {
+            crate::motion::spinner(
+                icon(status_glyph).size(px(12.)).text_color(status_color),
+                Duration::from_millis(1000),
+            )
         } else {
             icon(status_glyph)
                 .size(px(12.))
@@ -2061,8 +1685,8 @@ impl Screen {
         let menu_ctx = menu_data.clone();
         let btn_variant = slot_action_variant(p, cx);
         let more_btn = Button::new(("cmp-more-btn", id as usize))
+            .icon_box(30., 16.)
             .custom(btn_variant)
-            .size(px(30.))
             .rounded(px(7.))
             .icon(icon("ellipsis").size(px(16.)))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
@@ -2075,8 +1699,8 @@ impl Screen {
                 ("tip-cmp-dir", id as usize),
                 i18n::t("cmp-open-folder"),
                 Button::new(("cmp-dir", id as usize))
+                    .icon_box(30., 15.)
                     .custom(btn_variant)
-                    .size(px(30.))
                     .rounded(px(7.))
                     .icon(icon("folder-open").size(px(15.)))
                     .on_click(move |_, _, _| clipx_platform::open(out_folder.clone())),
@@ -2087,8 +1711,8 @@ impl Screen {
                 ("tip-cmp-retry", id as usize),
                 i18n::t("cmp-retry"),
                 Button::new(("cmp-retry", id as usize))
+                    .icon_box(30., 15.)
                     .custom(btn_variant)
-                    .size(px(30.))
                     .rounded(px(7.))
                     .icon(icon("rotate-cw").size(px(15.)))
                     .on_click(cx.listener(move |s, _, _, _| {
@@ -2100,8 +1724,8 @@ impl Screen {
                 ("tip-cmp-cancel", id as usize),
                 i18n::t("cmp-cancel"),
                 Button::new(("cmp-cancel", id as usize))
+                    .icon_box(30., 15.)
                     .custom(btn_variant)
-                    .size(px(30.))
                     .rounded(px(7.))
                     .icon(icon("circle-stop").size(px(15.)))
                     .on_click(cx.listener(move |s, _, _, _| {
@@ -2113,8 +1737,8 @@ impl Screen {
                 ("tip-cmp-remove", id as usize),
                 i18n::t("cmp-remove"),
                 Button::new(("cmp-remove", id as usize))
+                    .icon_box(30., 15.)
                     .custom(btn_variant)
-                    .size(px(30.))
                     .rounded(px(7.))
                     .icon(icon("x").size(px(15.)))
                     .on_click(cx.listener(move |s, _, _, _| {
@@ -2151,7 +1775,7 @@ impl Screen {
                                 .min_w_0()
                                 .truncate()
                                 .font_family(mono.clone())
-                                .text_size(px(11.))
+                                .text_size(rem_px(11.))
                                 .text_color(p.dim)
                                 .child(transfer_parts.join(" · ")),
                         )
@@ -2163,16 +1787,16 @@ impl Screen {
                                 .child(
                                     div()
                                         .font_family(mono.clone())
-                                        .text_size(px(11.))
+                                        .text_size(rem_px(11.))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(p.text_secondary)
                                         .child(pct_text),
                                 )
-                                .child(div().text_size(px(11.)).text_color(p.dim).child("·"))
+                                .child(div().text_size(rem_px(11.)).text_color(p.dim).child("·"))
                                 .child(status_icon)
                                 .child(
                                     div()
-                                        .text_size(px(11.5))
+                                        .text_size(rem_px(11.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(status_color)
                                         .child(status_parts.join(" · ")),
@@ -2208,7 +1832,7 @@ impl Screen {
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(13.5))
+                    .text_size(rem_px(13.5))
                     .when_else(
                         deleted,
                         |d| d.line_through().text_color(p.dim),
@@ -2270,14 +1894,21 @@ impl Screen {
                 }
             }))
             .on_click(cx.listener(move |s, _, _, cx| {
-                s.compressor.selected = Some(id);
+                s.compressor.selected = (s.compressor.selected != Some(id)).then_some(id);
                 cx.notify();
             }))
             .child(thumb_el)
             .child(crate::media_slot::media_slot_content(
                 slot_style,
                 info,
-                Some(actions.into_any_element()),
+                // Row actions must not also toggle the row's selection.
+                Some(
+                    div()
+                        .id(("cmp-row-actions", id as usize))
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(actions)
+                        .into_any_element(),
+                ),
             ))
             .context_menu(move |menu, _, _| populate_compressor_menu(menu, &menu_ctx))
             .into_any_element()

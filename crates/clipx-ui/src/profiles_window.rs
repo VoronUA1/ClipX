@@ -205,10 +205,11 @@ fn profile_row<V: 'static>(
 ) -> Div {
     let label: SharedString = label.into();
     let reset_tip = i18n::t("action-reset-default");
-    row()
+    let row_id = id.clone();
+    let content = row()
         .w_full()
         .min_w_0()
-        .min_h(px(48.))
+        .min_h(rem_px(48.))
         .px_4()
         .py(px(11.))
         .flex_wrap()
@@ -232,7 +233,7 @@ fn profile_row<V: 'static>(
                         .child(
                             div()
                                 .min_w_0()
-                                .text_size(px(BODY))
+                                .text_size(rem_px(BODY))
                                 .text_color(p.text)
                                 .whitespace_normal()
                                 .child(label),
@@ -267,14 +268,15 @@ fn profile_row<V: 'static>(
                             .w_full()
                             .min_w_0()
                             .font_family(secondary_font(cx))
-                            .text_size(px(11.5))
+                            .text_size(rem_px(11.5))
                             .text_color(p.dim)
                             .whitespace_normal()
                             .child(desc_text),
                     )
                 }),
         )
-        .child(div().flex_shrink_0().max_w_full().child(control))
+        .child(div().flex_shrink_0().max_w_full().child(control));
+    crate::settings_registry::highlight_row(content, &row_id, p, cx)
 }
 
 type ProfileMutateFn<V> =
@@ -334,7 +336,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let def_mt = defaults.media_type;
         profile_row(
             format!("{prefix}-media-type").into(),
-            i18n::t("profile-media-type"),
+            crate::settings_registry::label("profile-media-type"),
             None,
             prof.media_type != def_mt,
             crate::widgets::droplist_settings(
@@ -389,7 +391,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let def_fmt = defaults.output_format.clone();
         profile_row(
             format!("{prefix}-format").into(),
-            i18n::t("profile-output-format"),
+            crate::settings_registry::label("profile-format"),
             None,
             prof.output_format != def_fmt,
             crate::widgets::droplist_settings(
@@ -450,7 +452,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let def_res = defaults.max_resolution;
         media_body = media_body.child(profile_row(
             format!("{prefix}-res").into(),
-            i18n::t("profile-max-resolution"),
+            crate::settings_registry::label("profile-res"),
             None,
             prof.max_resolution != def_res,
             crate::widgets::droplist_settings(
@@ -482,7 +484,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let def_fps = defaults.fps_limit;
         media_body = media_body.child(profile_row(
             format!("{prefix}-fps").into(),
-            i18n::t("profile-fps"),
+            crate::settings_registry::label("profile-fps"),
             None,
             prof.fps_limit != def_fps,
             crate::widgets::droplist_settings(
@@ -519,7 +521,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let def_vc = defaults.video_codec.clone();
         media_body = media_body.child(profile_row(
             format!("{prefix}-vcodec").into(),
-            i18n::t("profile-video-codec"),
+            crate::settings_registry::label("profile-vcodec"),
             None,
             prof.video_codec != def_vc,
             crate::widgets::droplist_settings(
@@ -557,7 +559,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let def_ac = defaults.audio_codec.clone();
         media_body = media_body.child(profile_row(
             format!("{prefix}-acodec").into(),
-            i18n::t("profile-audio-codec"),
+            crate::settings_registry::label("profile-acodec"),
             None,
             prof.audio_codec != def_ac,
             crate::widgets::droplist_settings(
@@ -595,7 +597,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let def_br = defaults.audio_bitrate;
         media_body = media_body.child(profile_row(
             format!("{prefix}-bitrate").into(),
-            i18n::t("profile-audio-bitrate"),
+            crate::settings_registry::label("profile-bitrate"),
             None,
             prof.audio_bitrate != def_br,
             crate::widgets::droplist_settings(
@@ -644,7 +646,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let def_q = defaults.audio_quality.clone();
         media_body = media_body.child(profile_row(
             format!("{prefix}-aquality").into(),
-            i18n::t("profile-audio-quality"),
+            crate::settings_registry::label("profile-aquality"),
             None,
             prof.audio_quality != def_q,
             crate::widgets::droplist_settings(
@@ -693,8 +695,8 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
                         .flex_1()
                         .min_w_0()
                         .font_family(secondary_font(cx))
-                        .text_size(px(11.5))
-                        .line_height(px(16.))
+                        .text_size(rem_px(11.5))
+                        .line_height(rem_px(16.))
                         .text_color(p.dim)
                         .whitespace_normal()
                         .child(i18n::t("profile-lossless-note")),
@@ -705,7 +707,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
     // 2. Metadata & post-processing
     let mut meta_body = col().flex_shrink_0();
     {
-        let lbl = i18n::t("profile-embed-metadata");
+        let lbl = crate::settings_registry::label("profile-embed-meta");
         let m = mutate.clone();
         let mr = mutate.clone();
         let def_v = defaults.embed_metadata;
@@ -731,7 +733,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         ));
     }
     if supports_thumbnail(&prof.output_format) {
-        let lbl = i18n::t("profile-embed-thumbnail");
+        let lbl = crate::settings_registry::label("profile-embed-thumb");
         let m = mutate.clone();
         let mr = mutate.clone();
         let def_v = defaults.embed_thumbnail;
@@ -757,7 +759,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         ));
     }
     if supports_chapters(&prof.output_format) {
-        let lbl = i18n::t("profile-embed-chapters");
+        let lbl = crate::settings_registry::label("profile-embed-chapters");
         let m = mutate.clone();
         let mr = mutate.clone();
         let def_v = defaults.embed_chapters;
@@ -783,7 +785,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         ));
     }
     if is_video {
-        let lbl = i18n::t("profile-download-subs");
+        let lbl = crate::settings_registry::label("profile-dl-subs");
         let m = mutate.clone();
         let mr = mutate.clone();
         let def_v = defaults.download_subtitles;
@@ -826,7 +828,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
 
         if prof.download_subtitles {
             if supports_embed_subtitles(&prof.output_format) {
-                let lbl = i18n::t("profile-embed-subs");
+                let lbl = crate::settings_registry::label("profile-embed-subs");
                 let m = mutate.clone();
                 let mr = mutate.clone();
                 let def_v = defaults.embed_subtitles;
@@ -857,7 +859,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
             let def_snapshot = prof.clone();
             meta_body = meta_body.child(profile_row(
                 format!("{prefix}-sub-lang").into(),
-                i18n::t("profile-sub-lang"),
+                crate::settings_registry::label("profile-sub-lang"),
                 None,
                 prof.subtitle_lang != def_lang,
                 div()
@@ -909,7 +911,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let save_label = save_labels[save_sel.unwrap_or(0)].clone();
         file_body = file_body.child(profile_row(
             format!("{prefix}-save-to").into(),
-            i18n::t("profile-save-to"),
+            crate::settings_registry::label("profile-save-to"),
             save_desc,
             prof.use_default_folder != def_v,
             crate::widgets::droplist_settings(
@@ -960,7 +962,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let def_f = defaults.custom_folder.clone();
         file_body = file_body.child(profile_row(
             format!("{prefix}-custom-folder").into(),
-            i18n::t("profile-custom-folder"),
+            crate::settings_registry::label("profile-custom-folder"),
             status_warn,
             prof.custom_folder != def_f,
             row()
@@ -971,7 +973,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
                         .id(SharedString::from(format!("{prefix}-custom-folder-box")))
                         .max_w(px(210.))
                         .min_w(px(140.))
-                        .h(px(30.))
+                        .h(rem_px(30.))
                         .px(px(10.))
                         .rounded(px(7.))
                         .border_1()
@@ -998,7 +1000,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(rem_px(12.))
                                 .text_color(if is_empty { p.dim } else { p.text })
                                 .child(cur_folder),
                         ),
@@ -1007,9 +1009,8 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
                     SharedString::from(format!("tip-{prefix}-pick-folder")),
                     i18n::t("tip-choose-folder"),
                     Button::new(SharedString::from(format!("{prefix}-pick-folder")))
-                        .small()
+                        .icon_box(30., 15.)
                         .outline()
-                        .size(px(30.))
                         .flex_shrink_0()
                         .rounded(px(7.))
                         .icon(icon("folder-open").size(px(15.)))
@@ -1043,7 +1044,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let org_label = org_labels[org_sel.unwrap_or(0)].clone();
         file_body = file_body.child(profile_row(
             format!("{prefix}-organize").into(),
-            i18n::t("profile-organize-by-type"),
+            crate::settings_registry::label("profile-organize"),
             None,
             cur_mode != def_mode,
             crate::widgets::droplist_settings(
@@ -1079,7 +1080,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let def_snapshot = prof.clone();
         file_body = file_body.child(profile_row(
             format!("{prefix}-template").into(),
-            i18n::t("profile-filename-template"),
+            crate::settings_registry::label("profile-template"),
             Some(tpl_desc),
             prof.filename_template != def_tpl,
             div()
@@ -1125,7 +1126,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let def_dup = defaults.duplicate_behavior;
         file_body = file_body.child(profile_row(
             format!("{prefix}-dup").into(),
-            i18n::t("profile-duplicate-behavior"),
+            crate::settings_registry::label("profile-dup"),
             None,
             prof.duplicate_behavior != def_dup,
             crate::widgets::droplist_settings(
@@ -1171,7 +1172,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let def_p = defaults.priority;
         beh_body = beh_body.child(profile_row(
             format!("{prefix}-priority").into(),
-            i18n::t("profile-priority"),
+            crate::settings_registry::label("profile-priority"),
             None,
             prof.priority != def_p,
             crate::widgets::droplist_settings(
@@ -1212,7 +1213,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let def_fb = defaults.quality_fallback;
         beh_body = beh_body.child(profile_row(
             format!("{prefix}-fallback").into(),
-            i18n::t("profile-quality-fallback"),
+            crate::settings_registry::label("profile-fallback"),
             None,
             prof.quality_fallback != def_fb,
             crate::widgets::droplist_settings(
@@ -1253,7 +1254,7 @@ pub(crate) fn build_profile_config_groups<V: 'static>(
         let def_pl = defaults.playlist_behavior;
         beh_body = beh_body.child(profile_row(
             format!("{prefix}-playlist").into(),
-            i18n::t("profile-playlist-behavior"),
+            crate::settings_registry::label("profile-playlist"),
             None,
             prof.playlist_behavior != def_pl,
             crate::widgets::droplist_settings(
@@ -1584,7 +1585,7 @@ impl Render for ProfilesView {
             let row_el = if is_renaming {
                 div()
                     .w_full()
-                    .h(px(36.))
+                    .h(rem_px(36.))
                     .px(px(6.))
                     .flex()
                     .items_center()
@@ -1609,7 +1610,7 @@ impl Render for ProfilesView {
                 row()
                     .id(SharedString::from(format!("prof-row-{pid}")))
                     .w_full()
-                    .min_h(px(36.))
+                    .min_h(rem_px(36.))
                     .px(px(10.))
                     .py(px(6.))
                     .gap(px(8.))
@@ -1634,7 +1635,7 @@ impl Render for ProfilesView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(13.))
+                                    .text_size(rem_px(13.))
                                     .font_weight(if is_sel || is_act {
                                         FontWeight::SEMIBOLD
                                     } else {
@@ -1645,7 +1646,7 @@ impl Render for ProfilesView {
                             .when(is_builtin, |d| {
                                 d.child(
                                     div()
-                                        .text_size(px(10.5))
+                                        .text_size(rem_px(10.5))
                                         .text_color(p.dim)
                                         .child(i18n::t("profile-builtin-badge")),
                                 )
@@ -1740,7 +1741,7 @@ impl Render for ProfilesView {
             .child(
                 Button::new("prof-new-btn")
                     .w_full()
-                    .h(px(32.))
+                    .h(rem_px(32.))
                     .outline()
                     .rounded(px(7.))
                     .icon(icon("plus").size(px(14.)))
@@ -1759,7 +1760,7 @@ impl Render for ProfilesView {
                             .w_full()
                             .small()
                             .ghost()
-                            .h(px(30.))
+                            .h(rem_px(30.))
                             .rounded(px(6.))
                             .icon(icon("rotate-ccw").size(px(13.)))
                             .label(i18n::t("profile-restore-all"))
@@ -1797,7 +1798,7 @@ impl Render for ProfilesView {
                     clipx_platform::show_native_window_menu_at_cursor();
                 })
             })
-            .child(header_bar);
+            .child(fixed_rem(header_bar));
 
         let sel_id_act = selected.id.clone();
         let sel_id_ren = selected.id.clone();
@@ -1824,12 +1825,12 @@ impl Render for ProfilesView {
                             row()
                                 .gap(px(5.))
                                 .px(px(9.))
-                                .h(px(28.))
+                                .h(rem_px(28.))
                                 .items_center()
                                 .rounded(px(6.))
                                 .bg(p.accent.opacity(0.14))
                                 .text_color(p.accent)
-                                .text_size(px(12.))
+                                .text_size(rem_px(12.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(icon("check").size(px(12.)))
                                 .child(i18n::t("profile-active")),
@@ -1840,7 +1841,7 @@ impl Render for ProfilesView {
                             Button::new("prof-act-set")
                                 .small()
                                 .primary()
-                                .h(px(28.))
+                                .h(rem_px(28.))
                                 .rounded(px(6.))
                                 .icon(icon("check").size(px(12.)))
                                 .label(i18n::t("profile-set-active"))
@@ -1858,7 +1859,7 @@ impl Render for ProfilesView {
                         Button::new("prof-act-rename")
                             .small()
                             .outline()
-                            .h(px(28.))
+                            .h(rem_px(28.))
                             .rounded(px(6.))
                             .icon(icon("pencil").size(px(12.)))
                             .label(i18n::t("profile-rename"))
@@ -1870,7 +1871,7 @@ impl Render for ProfilesView {
                         Button::new("prof-act-dup")
                             .small()
                             .outline()
-                            .h(px(28.))
+                            .h(rem_px(28.))
                             .rounded(px(6.))
                             .icon(icon("copy").size(px(12.)))
                             .label(i18n::t("profile-duplicate"))
@@ -1883,7 +1884,7 @@ impl Render for ProfilesView {
                             Button::new("prof-act-reset")
                                 .small()
                                 .outline()
-                                .h(px(28.))
+                                .h(rem_px(28.))
                                 .rounded(px(6.))
                                 .icon(icon("rotate-ccw").size(px(12.)))
                                 .label(i18n::t("profile-reset-defaults"))
@@ -1896,7 +1897,7 @@ impl Render for ProfilesView {
                         Button::new("prof-act-del")
                             .small()
                             .ghost()
-                            .h(px(28.))
+                            .h(rem_px(28.))
                             .rounded(px(6.))
                             .disabled(!can_delete)
                             .icon(icon("trash").size(px(12.)))
@@ -1973,7 +1974,7 @@ impl Render for ProfilesView {
             .bg(p.bg)
             .text_color(p.text)
             .font_family(primary_font(cx))
-            .text_size(px(BODY))
+            .text_size(rem_px(BODY))
             .track_focus(&self.focus)
             .key_context("ClipXProfilesWindow")
             .on_action(cx.listener(|v, _: &Dismiss, w, cx| {
@@ -2051,6 +2052,7 @@ pub(crate) fn open_profiles_window(cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(win_w), px(win_h)), cx);
     let options = WindowOptions {
         app_id: Some("clipx".into()),
+        icon: app_window_icon(),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(PROFILES_MIN_W), px(PROFILES_MIN_H))),
         window_decorations: Some(WindowDecorations::Client),

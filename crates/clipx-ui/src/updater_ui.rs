@@ -2,7 +2,7 @@
 //! exit-time / restart apply coordination, and debug-only preview overlay.
 use crate::{
     AppController, Dismiss, Screen,
-    design::{BODY, Palette, SECONDARY, col, icon, mono_font, row},
+    design::{BODY, Palette, SECONDARY, col, icon, mono_font, rem_px, row},
     library::{format_bytes, format_timestamp},
 };
 use clipx_core::i18n;
@@ -176,6 +176,37 @@ pub(crate) fn close_update_dialog(cx: &mut App) {
     notify_all_views(cx);
 }
 
+/// Help → Check for Updates: starts a manual check and reports it in the update dialog.
+///
+/// An operation already in flight is only shown, never restarted. Must run outside a
+/// `Screen` update, since every view is notified.
+pub(crate) fn check_for_updates_manually(cx: &mut App) {
+    let c = cx.global_mut::<AppController>();
+    c.update_dialog_open = true;
+    #[cfg(debug_assertions)]
+    {
+        c.update_preview_open = false;
+    }
+    if !update_in_flight(&c.update_state) && c.updater.check_now(true) {
+        // Shown at once, which also blocks a second request before the worker answers.
+        c.update_state = UpdateState::Checking { manual: true };
+    }
+    crate::show_or_open_window(cx);
+    notify_all_views(cx);
+}
+
+/// States in which a new check would race or discard work the updater already holds.
+fn update_in_flight(state: &UpdateState) -> bool {
+    matches!(
+        state,
+        UpdateState::Checking { .. }
+            | UpdateState::Downloading { .. }
+            | UpdateState::Verifying { .. }
+            | UpdateState::ReadyToInstall { .. }
+            | UpdateState::Installing { .. }
+    )
+}
+
 // TEMPORARY: Remove before release.
 // Opens the update dialog preview with simulated data (debug builds only).
 // Never contacts GitHub, downloads files, launches installers, or modifies real updater state.
@@ -220,26 +251,15 @@ pub(crate) fn open_external_url(url: String) {
     clipx_platform::open_url(url);
 }
 
-fn status_spinner(id: &'static str, color: Hsla, reduce: bool) -> AnyElement {
-    let el = icon("loader-circle").size(px(13.)).text_color(color);
-    if reduce {
-        el.into_any_element()
-    } else {
-        el.with_animation(
-            id,
-            Animation::new(Duration::from_millis(900)).repeat(),
-            |i, t| i.rotate(Radians(t * std::f32::consts::TAU)),
-        )
-        .into_any_element()
-    }
+fn status_spinner(color: Hsla) -> AnyElement {
+    crate::motion::spinner(
+        icon("loader-circle").size(px(13.)).text_color(color),
+        Duration::from_millis(900),
+    )
 }
 
 /// Builds the discreet status-bar update indicator, returning `None` when idle or up to date.
-pub(crate) fn status_bar_update_indicator(
-    p: Palette,
-    reduce: bool,
-    cx: &App,
-) -> Option<AnyElement> {
+pub(crate) fn status_bar_update_indicator(p: Palette, cx: &App) -> Option<AnyElement> {
     let c = cx.try_global::<AppController>()?;
     let mono = mono_font(cx);
 
@@ -252,7 +272,7 @@ pub(crate) fn status_bar_update_indicator(
     ) = match &c.update_state {
         UpdateState::Idle | UpdateState::UpToDate { .. } | UpdateState::Cancelled => return None,
         UpdateState::Checking { .. } => (
-            status_spinner("sb-upd-check-spin", p.accent, reduce),
+            status_spinner(p.accent),
             i18n::t("statusbar-update-checking"),
             p.accent,
             None,
@@ -271,16 +291,10 @@ pub(crate) fn status_bar_update_indicator(
                 }
                 None => i18n::t("statusbar-update-downloading"),
             };
-            (
-                status_spinner("sb-upd-dl-spin", p.accent, reduce),
-                text,
-                p.accent,
-                None,
-                1,
-            )
+            (status_spinner(p.accent), text, p.accent, None, 1)
         }
         UpdateState::Verifying { .. } => (
-            status_spinner("sb-upd-verify-spin", p.accent, reduce),
+            status_spinner(p.accent),
             i18n::t("statusbar-update-verifying"),
             p.accent,
             None,
@@ -300,7 +314,7 @@ pub(crate) fn status_bar_update_indicator(
             2,
         ),
         UpdateState::Installing { .. } => (
-            status_spinner("sb-upd-install-spin", p.accent, reduce),
+            status_spinner(p.accent),
             i18n::t("statusbar-update-installing"),
             p.accent,
             None,
@@ -344,13 +358,13 @@ pub(crate) fn status_bar_update_indicator(
 
     let base = row()
         .id("sb-update-indicator")
-        .h(px(22.))
+        .h(rem_px(22.))
         .px(px(6.))
         .gap(px(5.))
         .items_center()
         .rounded(px(5.))
         .font_family(mono)
-        .text_size(px(11.5))
+        .text_size(rem_px(11.5))
         .text_color(color)
         .when(action_kind > 0, |r| {
             r.cursor_pointer()
@@ -423,7 +437,12 @@ impl Screen {
             | UpdateState::Verifying { meta: m }
             | UpdateState::ReadyToInstall { meta: m, .. }
             | UpdateState::Installing { meta: m } => Some(m.clone()),
-            _ => controller.last_update_meta.clone(),
+            // These report on the check itself, not on a previously seen release.
+            UpdateState::Idle
+            | UpdateState::Checking { .. }
+            | UpdateState::UpToDate { .. }
+            | UpdateState::Failed { .. } => None,
+            UpdateState::Cancelled => controller.last_update_meta.clone(),
         };
         let install_mode = controller.updater.install_mode.clone();
         let can_auto_install = is_preview || install_mode.can_auto_install();
@@ -443,6 +462,11 @@ impl Screen {
             .on_click(|_, _, cx| close_update_dialog(cx))
             .child(icon("x").size(px(13.)));
 
+        let title_key = if meta_opt.is_some() {
+            "update-dialog-title"
+        } else {
+            "update-dialog-title-check"
+        };
         let subtitle = match &meta_opt {
             Some(m) => i18n::t_args(
                 "update-dialog-subtitle",
@@ -477,7 +501,7 @@ impl Screen {
                         .bg(p.accent.opacity(0.12))
                         .border_1()
                         .border_color(p.accent.opacity(0.28))
-                        .text_size(px(10.5))
+                        .text_size(rem_px(10.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.accent)
                         .child(i18n::t("update-preview-pill")),
@@ -485,16 +509,16 @@ impl Screen {
             })
             .child(
                 div()
-                    .text_size(px(19.))
+                    .text_size(rem_px(19.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(p.text)
                     .text_center()
-                    .child(i18n::t("update-dialog-title")),
+                    .child(i18n::t(title_key)),
             )
             .when(meta_opt.is_some(), |c| {
                 c.child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(rem_px(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.accent)
                         .child(subtitle),
@@ -512,7 +536,7 @@ impl Screen {
             .border_1()
             .border_color(p.line)
             .shadow_lg()
-            .text_size(px(BODY))
+            .text_size(rem_px(BODY))
             .text_color(p.text)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -539,7 +563,7 @@ impl Screen {
                     .py(px(10.))
                     .justify_between()
                     .items_center()
-                    .text_size(px(SECONDARY))
+                    .text_size(rem_px(SECONDARY))
                     .when(top_border, |r| {
                         r.border_t_1().border_color(p.line.opacity(0.45))
                     })
@@ -605,7 +629,7 @@ impl Screen {
                         .bg(p.warn.opacity(0.12))
                         .border_1()
                         .border_color(p.warn.opacity(0.35))
-                        .text_size(px(11.5))
+                        .text_size(rem_px(11.5))
                         .text_color(p.text)
                         .whitespace_normal()
                         .child(msg),
@@ -620,7 +644,7 @@ impl Screen {
                     .child(
                         Button::new("update-preview-close")
                             .ghost()
-                            .h(px(34.))
+                            .h(rem_px(34.))
                             .rounded(px(7.))
                             .label(i18n::t("update-dialog-close"))
                             .on_click(|_, _, cx| close_update_dialog(cx)),
@@ -628,7 +652,7 @@ impl Screen {
                     .child(
                         Button::new("update-preview-action")
                             .primary()
-                            .h(px(34.))
+                            .h(rem_px(34.))
                             .rounded(px(7.))
                             .label(if can_auto_install {
                                 i18n::t("pref-check-updates-download-btn")
@@ -652,15 +676,69 @@ impl Screen {
                     ),
             );
         } else {
+            let status = |glyph: AnyElement, text: String| {
+                row()
+                    .w_full()
+                    .justify_center()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(div().pt(px(2.)).flex_shrink_0().child(glyph))
+                    .child(div().min_w_0().whitespace_normal().child(text))
+            };
+            let mark = |name: &str, color: Hsla| {
+                icon(name)
+                    .size(px(15.))
+                    .text_color(color)
+                    .into_any_element()
+            };
+            let busy = |key: &str| status(status_spinner(p.accent), i18n::t(key));
+            let report = match &state {
+                UpdateState::Checking { .. } => Some(busy("statusbar-update-checking")),
+                UpdateState::Downloading { .. } => Some(busy("update-dialog-downloading")),
+                UpdateState::Verifying { .. } => Some(busy("update-dialog-verifying")),
+                UpdateState::Installing { .. } => Some(busy("update-dialog-installing")),
+                UpdateState::UpToDate { .. } => Some(status(
+                    mark("check", p.ok),
+                    i18n::t("pref-check-updates-up-to-date"),
+                )),
+                UpdateState::ReadyToInstall { .. } => {
+                    Some(status(mark("check", p.ok), i18n::t("update-dialog-ready")))
+                }
+                UpdateState::Failed { message, .. } => Some(status(
+                    mark("circle-alert", p.bad),
+                    if message == "rate-limit" {
+                        i18n::t("update-dialog-rate-limit")
+                    } else {
+                        format!("{} {message}", i18n::t("update-dialog-check-failed"))
+                    },
+                )),
+                _ => None,
+            };
+            let failed = matches!(state, UpdateState::Failed { .. });
+            card = card.when_some(report, |card, report| card.child(report));
             card = card.child(
-                row().w_full().justify_end().child(
-                    Button::new("update-close-idle")
-                        .primary()
-                        .h(px(34.))
-                        .rounded(px(7.))
-                        .label(i18n::t("update-dialog-close"))
-                        .on_click(|_, _, cx| close_update_dialog(cx)),
-                ),
+                row()
+                    .w_full()
+                    .justify_end()
+                    .gap(px(8.))
+                    .when(failed, |r| {
+                        r.child(
+                            Button::new("update-check-retry")
+                                .ghost()
+                                .h(rem_px(34.))
+                                .rounded(px(7.))
+                                .label(i18n::t("update-dialog-retry"))
+                                .on_click(|_, _, cx| check_for_updates_manually(cx)),
+                        )
+                    })
+                    .child(
+                        Button::new("update-close-idle")
+                            .primary()
+                            .h(rem_px(34.))
+                            .rounded(px(7.))
+                            .label(i18n::t("update-dialog-close"))
+                            .on_click(|_, _, cx| close_update_dialog(cx)),
+                    ),
             );
         }
 

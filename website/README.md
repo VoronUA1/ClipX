@@ -21,7 +21,7 @@ website/
 ├── public/
 │   ├── assets/           # Official ClipX artwork (preview.png, preview-dark.png, clipx.svg, simple.svg)
 │   ├── fonts/            # Self-hosted JetBrains Mono TTF weights + OFL license
-│   └── favicon.svg       # Exact copy of assets/icons/app/clipx.svg
+│   └── favicon.svg       # Exact copy of assets/icons/app/icon.svg
 ├── src/
 │   ├── components/       # Navbar, Hero, PreviewShowcase, FeaturesStrip, Footer, Icons
 │   ├── layouts/          # BaseLayout (SEO, @font-face, anti-FOUC theme/preview/motion bootstrap)
@@ -66,6 +66,7 @@ The files under `public/assets/`, `public/fonts/`, and `public/favicon.svg` are 
 
 - `docs/media/preview.png`
 - `assets/icons/app/clipx.svg`
+- `assets/icons/app/icon.svg` (favicon)
 - `assets/icons/app/simple.svg`
 - `assets/fonts/jetbrains-mono/*`
 

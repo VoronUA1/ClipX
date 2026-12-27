@@ -44,6 +44,46 @@ pub fn mono_font(cx: &App) -> SharedString {
         .unwrap_or_else(|| clipx_core::MONO_FONT.into())
 }
 
+static UI_FONT_SIZE: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(clipx_core::DEFAULT_UI_FONT_SIZE);
+
+pub fn ui_font_size() -> f32 {
+    UI_FONT_SIZE.load(std::sync::atomic::Ordering::Relaxed) as f32
+}
+
+/// Ratio between the chosen base font size and the default one (1.0 by default).
+pub fn ui_scale() -> f32 {
+    ui_font_size() / clipx_core::DEFAULT_UI_FONT_SIZE as f32
+}
+
+/// Expanded sidebar width; grows (never shrinks) with the UI font size.
+pub fn rail_width() -> f32 {
+    RAIL_W * ui_scale().max(1.0)
+}
+
+/// A length given in pixels at the default UI font size. It is expressed in `rem`, so it
+/// follows the base size `Root` installs from the theme.
+pub fn rem_px(px_at_default: f32) -> Rems {
+    rems(px_at_default / clipx_core::DEFAULT_UI_FONT_SIZE as f32)
+}
+
+/// Applies the base UI font size to the theme and repaints every window.
+pub fn set_ui_font_size(size: u32, cx: &mut App) {
+    let size = clipx_core::normalize_ui_font_size(size);
+    let previous = UI_FONT_SIZE.swap(size, std::sync::atomic::Ordering::Relaxed);
+    let theme_in_sync = !cx.has_global::<Theme>() || Theme::global(cx).font_size == px(size as f32);
+    if previous == size && theme_in_sync {
+        return;
+    }
+    if cx.has_global::<Theme>() {
+        Theme::update(cx, |t| {
+            t.font_size = px(size as f32);
+            t.mono_font_size = px(SECONDARY * ui_scale());
+        });
+    }
+    cx.refresh_windows();
+}
+
 pub fn set_active_fonts(primary: &str, secondary: &str, cx: &mut App) {
     let p = clipx_core::normalize_font_family(primary, clipx_core::DEFAULT_PRIMARY_FONT);
     let s = clipx_core::normalize_font_family(secondary, clipx_core::DEFAULT_SECONDARY_FONT);
@@ -104,6 +144,51 @@ pub fn load_fonts(cx: &App) {
             "../../../assets/fonts/inter/Inter-SemiBold.ttf"
         )),
         Cow::Borrowed(include_bytes!("../../../assets/fonts/inter/Inter-Bold.ttf")),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/manrope/Manrope-Regular.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/manrope/Manrope-SemiBold.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/manrope/Manrope-Bold.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/dm-sans/DMSans-Regular.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/dm-sans/DMSans-SemiBold.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/dm-sans/DMSans-Bold.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/plus-jakarta-sans/PlusJakartaSans-Regular.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/plus-jakarta-sans/PlusJakartaSans-SemiBold.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/plus-jakarta-sans/PlusJakartaSans-Bold.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/source-sans-3/SourceSans3-Regular.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/source-sans-3/SourceSans3-SemiBold.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/source-sans-3/SourceSans3-Bold.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/ibm-plex-sans/IBMPlexSans-SemiBold.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Bold.ttf"
+        )),
     ];
     cx.text_system()
         .add_fonts(fonts)
@@ -151,6 +236,19 @@ pub fn link_bar_spring(target: f32, reduce: bool) -> SpringAnimation<f32> {
             SpringPlayback::Running
         })
 }
+/// Window icon for X11 (Wayland takes it from the desktop entry matching `app_id`,
+/// Windows from the executable resource).
+pub(crate) fn app_window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    static ICON: std::sync::OnceLock<Option<std::sync::Arc<image::RgbaImage>>> =
+        std::sync::OnceLock::new();
+    ICON.get_or_init(|| {
+        image::load_from_memory(include_bytes!("../../../assets/icons/app/png/256.png"))
+            .ok()
+            .map(|icon| std::sync::Arc::new(icon.into_rgba8()))
+    })
+    .clone()
+}
+
 pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
@@ -159,10 +257,8 @@ impl AssetSource for Assets {
                 "../../../assets/icons/app/simple.svg"
             ))));
         }
-        if path == "full.svg" {
-            return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../../../assets/icons/app/full.svg"
-            ))));
+        if let Some(layer) = crate::brand::layer_asset(path) {
+            return Ok(Some(layer));
         }
         if path == "clipx.svg" {
             return Ok(Some(Cow::Borrowed(include_bytes!(
@@ -607,7 +703,7 @@ pub fn selection_indicator(p: Palette) -> Div {
         .bottom_0()
         .flex()
         .items_center()
-        .child(div().h(px(22.)).w(px(3.)).rounded(px(2.)).bg(p.accent))
+        .child(div().h(rem_px(22.)).w(px(3.)).rounded(px(2.)).bg(p.accent))
 }
 
 pub fn row() -> Div {
@@ -775,7 +871,7 @@ pub fn tool_plain(id: impl Into<ElementId>, name: &str) -> Button {
 
 pub fn caption(s: impl Into<SharedString>, p: Palette) -> Div {
     div()
-        .text_size(px(SECONDARY))
+        .text_size(rem_px(SECONDARY))
         .text_color(p.dim)
         .truncate()
         .child(s.into())
@@ -808,8 +904,8 @@ pub fn page_header_with_leading(
                 .truncate()
                 .whitespace_nowrap()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(20.))
-                .line_height(px(26.))
+                .text_size(rem_px(20.))
+                .line_height(rem_px(26.))
                 .text_color(p.text)
                 .child(title.into()),
         )
@@ -892,13 +988,7 @@ pub fn platform_logo_badge(
 
 /// Clean flat progress bar (fully rounded, no gradients or glow) supporting
 /// real determinate progress (`Some(0.0..=1.0)`) or indeterminate motion.
-pub fn clipx_progress_bar(
-    id: impl Into<SharedString>,
-    fraction: Option<f32>,
-    p: Palette,
-    reduce: bool,
-) -> Div {
-    let id = id.into();
+pub fn clipx_progress_bar(fraction: Option<f32>, p: Palette) -> Div {
     let fill: AnyElement = match fraction {
         Some(frac) => div()
             .absolute()
@@ -909,28 +999,18 @@ pub fn clipx_progress_bar(
             .rounded_full()
             .bg(p.accent)
             .into_any_element(),
-        None if !reduce => div()
-            .absolute()
-            .top(px(0.))
-            .bottom(px(0.))
-            .w(relative(0.32))
-            .rounded_full()
-            .bg(p.accent)
-            .with_animation(
-                id,
-                Animation::new(Duration::from_millis(1250)).repeat(),
-                |el, t| el.left(relative(-0.32 + 1.32 * t)),
-            )
-            .into_any_element(),
-        None => div()
-            .absolute()
-            .top(px(0.))
-            .bottom(px(0.))
-            .left(relative(0.34))
-            .w(relative(0.32))
-            .rounded_full()
-            .bg(p.accent)
-            .into_any_element(),
+        None => crate::motion::essential_loop(
+            Duration::from_millis(1250),
+            div()
+                .absolute()
+                .top(px(0.))
+                .bottom(px(0.))
+                .w(relative(0.32))
+                .rounded_full()
+                .bg(p.accent),
+            |el, t| el.left(relative(-0.32 + 1.32 * t)),
+        )
+        .into_any_element(),
     };
     div()
         .w_full()
@@ -940,6 +1020,87 @@ pub fn clipx_progress_bar(
         .overflow_hidden()
         .relative()
         .child(fill)
+}
+
+/// Lays its child out with the default rem, so window chrome (title bars and their
+/// icon buttons, including gpui-component's own) ignores the UI font size.
+pub(crate) struct FixedRem(AnyElement, f32);
+
+pub(crate) fn fixed_rem(child: impl IntoElement) -> FixedRem {
+    FixedRem(child.into_any_element(), BODY)
+}
+
+/// Restores the UI font size inside a [`fixed_rem`] subtree (menu popups in the title bar).
+pub(crate) fn ui_rem(child: impl IntoElement) -> FixedRem {
+    FixedRem(child.into_any_element(), ui_font_size())
+}
+
+impl Element for FixedRem {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (
+            window.with_rem_size(Some(px(self.1)), |w| self.0.request_layout(w, cx)),
+            (),
+        )
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_rem_size(Some(px(self.1)), |w| {
+            self.0.prepaint(w, cx);
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_rem_size(Some(px(self.1)), |w| self.0.paint(w, cx));
+    }
+}
+
+/// Pixel geometry for icon-only buttons. gpui-component sizes both the box and the glyph
+/// in rem, which would follow the UI font size.
+pub(crate) trait FixedIconButton {
+    fn icon_box(self, side: f32, glyph: f32) -> Self;
+}
+
+impl FixedIconButton for gpui_component::button::Button {
+    fn icon_box(self, side: f32, glyph: f32) -> Self {
+        use gpui_component::Sizable as _;
+        // An icon button derives its glyph as 3/4 of a custom size.
+        self.with_size(gpui_component::Size::Size(px(glyph / 0.75)))
+            .size(px(side))
+    }
 }
 
 /// Unified action button style used across all primary and secondary titlebars.
@@ -1114,6 +1275,7 @@ pub fn title_with_actions(
     w: &Window,
     p: Palette,
     radii: Corners<Pixels>,
+    menu_bar: Option<AnyElement>,
     on_settings_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let max = w.is_maximized();
@@ -1138,7 +1300,8 @@ pub fn title_with_actions(
                 .gap(px(6.))
                 .items_center()
                 .child(svg().path("simple.svg").size(px(20.)).text_color(p.text))
-                .child(div().font_weight(FontWeight::BOLD).child(APP_NAME)),
+                .child(div().font_weight(FontWeight::BOLD).child(APP_NAME))
+                .when_some(menu_bar, |d, menu| d.child(menu)),
         )
         .child(
             row()
@@ -1164,7 +1327,7 @@ pub fn title_with_actions(
                 clipx_platform::show_native_window_menu_at_cursor();
             })
         })
-        .child(bar)
+        .child(fixed_rem(bar))
 }
 
 /// Minimal titlebar for secondary windows (Settings): keeps only the window
@@ -1207,7 +1370,7 @@ pub fn minimal_title_with_close(
                 clipx_platform::show_native_window_menu_at_cursor();
             })
         })
-        .child(bar)
+        .child(fixed_rem(bar))
 }
 
 pub fn title_with_close(
@@ -1254,12 +1417,47 @@ pub fn title_with_close(
                 clipx_platform::show_native_window_menu_at_cursor();
             })
         })
-        .child(bar)
+        .child(fixed_rem(bar))
 }
 
 #[cfg(test)]
 mod asset_tests {
     use super::*;
+
+    /// Every selectable sans-serif family must ship Regular/SemiBold/Bold static files
+    /// (the weights the UI uses) next to its license, and be embedded by `load_fonts`.
+    #[::core::prelude::v1::test]
+    fn bundled_proportional_fonts_ship_required_weights_and_licenses() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+        let source = include_str!("design.rs");
+        for (dir, stem, family) in [
+            ("inter", "Inter", "Inter"),
+            ("noto-sans", "NotoSans", "Noto Sans"),
+            ("manrope", "Manrope", "Manrope"),
+            ("dm-sans", "DMSans", "DM Sans"),
+            ("plus-jakarta-sans", "PlusJakartaSans", "Plus Jakarta Sans"),
+            ("source-sans-3", "SourceSans3", "Source Sans 3"),
+            ("ibm-plex-sans", "IBMPlexSans", "IBM Plex Sans"),
+        ] {
+            assert!(
+                clipx_core::AVAILABLE_FONTS.contains(&family),
+                "{family} missing from the font selector"
+            );
+            let license = std::fs::read_to_string(root.join(dir).join("OFL.txt"))
+                .unwrap_or_else(|_| panic!("{dir}/OFL.txt missing"));
+            assert!(license.contains("SIL Open Font License"), "{dir} license");
+            for weight in ["Regular", "SemiBold", "Bold"] {
+                let file = format!("{stem}-{weight}.ttf");
+                let bytes = std::fs::read(root.join(dir).join(&file))
+                    .unwrap_or_else(|_| panic!("{dir}/{file} missing"));
+                assert!(bytes.len() > 10_000, "{dir}/{file} looks truncated");
+                assert!(
+                    source.contains(&format!("assets/fonts/{dir}/{file}")),
+                    "{dir}/{file} is not embedded by load_fonts"
+                );
+            }
+        }
+    }
 
     /// Collects every static SVG path referenced via `icon("...")`, `tool("...", "...")`,
     /// `tool_plain("...", "...")`, or `"icons/....svg"` across `crates/clipx-ui/src/`

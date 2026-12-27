@@ -146,8 +146,8 @@ impl Render for ClipxTooltip {
                     .border_1()
                     .border_color(ft.popup_border.opacity(0.6))
                     .font_family(mono.clone())
-                    .text_size(px(10.5))
-                    .line_height(px(14.))
+                    .text_size(rem_px(10.5))
+                    .line_height(rem_px(14.))
                     .text_color(p.text_secondary)
                     .child(kbd.appearance(false))
                     .into_any_element(),
@@ -166,8 +166,8 @@ impl Render for ClipxTooltip {
                     .border_1()
                     .border_color(ft.popup_border.opacity(0.6))
                     .font_family(mono)
-                    .text_size(px(10.5))
-                    .line_height(px(14.))
+                    .text_size(rem_px(10.5))
+                    .line_height(rem_px(14.))
                     .text_color(p.text_secondary)
                     .child(sc)
                     .into_any_element()
@@ -186,8 +186,8 @@ impl Render for ClipxTooltip {
             .border_color(ft.popup_border)
             .shadow(ft.popup_shadow)
             .font_family(primary)
-            .text_size(px(12.))
-            .line_height(px(16.))
+            .text_size(rem_px(12.))
+            .line_height(rem_px(16.))
             .text_color(p.text)
             .child(div().whitespace_nowrap().child(self.text.clone()))
             .when_some(shortcut_el, |d, sc| d.child(sc));
@@ -360,7 +360,7 @@ impl RenderOnce for ClipxDroplist {
             .justify_between()
             .disabled(self.disabled)
             .font_family(primary_font(cx))
-            .text_size(px(12.5))
+            .text_size(rem_px(12.5))
             .child(
                 div()
                     .flex_1()
@@ -554,6 +554,140 @@ pub fn droplist_settings<V: 'static>(
         }),
     }
     .into_any_element()
+}
+
+/// Interactive per-operation destination selector shared by the Smart, Custom, and Batch
+/// New Download flows. Offers "Profile default" / "Custom folder", shows the effective
+/// path, and lets the user change it or restore the profile default. It only reports the
+/// user's intent through the callbacks; persisting nothing on its own.
+#[allow(clippy::too_many_arguments)]
+pub fn destination_picker<V: 'static>(
+    id_prefix: &str,
+    effective_path: String,
+    warn: bool,
+    is_custom: bool,
+    p: Palette,
+    cx: &Context<V>,
+    on_default: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    on_pick: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> Div {
+    let on_default = Rc::new(on_default);
+    let on_pick = Rc::new(on_pick);
+    let segment = |key: &'static str, active: bool, custom: bool| {
+        let on_default = on_default.clone();
+        let on_pick = on_pick.clone();
+        row()
+            .id(SharedString::from(format!("{id_prefix}-dest-{key}")))
+            .flex_1()
+            .min_w_0()
+            .h(rem_px(30.))
+            .px(px(8.))
+            .gap(px(6.))
+            .justify_center()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .border_1()
+            .border_color(if active { p.accent } else { p.line })
+            .bg(if active { p.selected } else { p.rail })
+            .text_size(rem_px(12.))
+            .text_color(if active { p.text } else { p.dim })
+            .hover(|d| d.text_color(p.text))
+            .on_click(cx.listener(move |v, _, w, cx| {
+                if custom {
+                    on_pick(v, w, cx);
+                } else if !active {
+                    on_default(v, w, cx);
+                }
+                cx.notify();
+            }))
+            .child(
+                icon(if custom { "folder-open" } else { "user-round" })
+                    .size(px(13.))
+                    .flex_shrink_0(),
+            )
+            .child(div().truncate().child(i18n::t(key)))
+    };
+    let path_tip = effective_path.clone();
+    let path_box = row()
+        .id(SharedString::from(format!("{id_prefix}-dest-path")))
+        .flex_1()
+        .min_w_0()
+        .h(rem_px(32.))
+        .px_2()
+        .gap(px(7.))
+        .items_center()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(if warn { p.warn.opacity(0.7) } else { p.line })
+        .bg(p.rail)
+        .overflow_hidden()
+        .tooltip(tooltip(path_tip))
+        .child(
+            icon(if warn { "triangle-alert" } else { "folder" })
+                .size(px(13.))
+                .flex_shrink_0()
+                .text_color(if warn { p.warn } else { p.dim }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_family(mono_font(cx))
+                .text_size(rem_px(11.5))
+                .text_color(if warn { p.warn } else { p.text_secondary })
+                .child(effective_path),
+        );
+    let change_pick = on_pick.clone();
+    let restore_default = on_default.clone();
+    col()
+        .w_full()
+        .flex_shrink_0()
+        .gap(px(6.))
+        .child(
+            row()
+                .w_full()
+                .gap_2()
+                .child(segment("dest-mode-profile", !is_custom, false))
+                .child(segment("dest-mode-custom", is_custom, true)),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap_2()
+                .items_center()
+                .child(path_box)
+                .child(with_tooltip(
+                    format!("tip-{id_prefix}-dest-change"),
+                    i18n::t("tip-choose-folder"),
+                    Button::new(SharedString::from(format!("{id_prefix}-dest-change")))
+                        .icon_box(32., 15.)
+                        .outline()
+                        .flex_shrink_0()
+                        .rounded(px(6.))
+                        .icon(icon("folder-open").size(px(15.)))
+                        .on_click(cx.listener(move |v, _, w, cx| {
+                            change_pick(v, w, cx);
+                            cx.notify();
+                        })),
+                ))
+                .when(is_custom, |d| {
+                    d.child(with_tooltip(
+                        format!("tip-{id_prefix}-dest-restore"),
+                        i18n::t("tip-dest-restore"),
+                        Button::new(SharedString::from(format!("{id_prefix}-dest-restore")))
+                            .icon_box(32., 15.)
+                            .outline()
+                            .flex_shrink_0()
+                            .rounded(px(6.))
+                            .icon(icon("undo-2").size(px(15.)))
+                            .on_click(cx.listener(move |v, _, w, cx| {
+                                restore_default(v, w, cx);
+                                cx.notify();
+                            })),
+                    ))
+                }),
+        )
 }
 
 #[cfg(test)]

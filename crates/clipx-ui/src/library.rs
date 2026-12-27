@@ -126,37 +126,9 @@ struct CompletedMenuData {
     p: Palette,
 }
 
-fn is_compressible_file(path: &std::path::Path) -> bool {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
-    path.is_file()
-        && matches!(
-            ext.as_str(),
-            "mp4"
-                | "mkv"
-                | "webm"
-                | "mov"
-                | "avi"
-                | "m4v"
-                | "mp3"
-                | "wav"
-                | "flac"
-                | "aac"
-                | "m4a"
-                | "ogg"
-                | "opus"
-                | "png"
-                | "jpg"
-                | "jpeg"
-                | "webp"
-                | "bmp"
-                | "tiff"
-                | "tif"
-                | "avif"
-        )
+/// Library "Tools" entries share the central local media intake rule (video/audio only).
+fn is_tool_media_file(path: &std::path::Path) -> bool {
+    path.is_file() && clipx_media::is_supported_media_input(path)
 }
 
 /// Extensible media Tools submenu definition so future tools (e.g. Media Trimmer)
@@ -350,8 +322,8 @@ fn populate_completed_menu(
     let tools_cfg = ToolsMenuData {
         id,
         can_terminal: true,
-        can_convert: !data.is_playlist && fp_tools.is_file(),
-        can_compress: !data.is_playlist && is_compressible_file(&fp_tools),
+        can_convert: !data.is_playlist && is_tool_media_file(&fp_tools),
+        can_compress: !data.is_playlist && is_tool_media_file(&fp_tools),
         file_path: fp_tools,
         weak: data.weak.clone(),
         p,
@@ -961,7 +933,7 @@ pub(crate) fn menu_row(
 ) -> impl IntoElement {
     menu_row_enabled(label, shortcut, true, p)
 }
-fn menu_row_enabled(
+pub(crate) fn menu_row_enabled(
     label: impl Into<SharedString>,
     shortcut: &'static str,
     enabled: bool,
@@ -974,9 +946,13 @@ fn menu_row_enabled(
         .w_full()
         .justify_between()
         .gap_4()
-        .child(div().text_size(px(13.)).text_color(fg).child(label))
+        .child(div().text_size(rem_px(13.)).text_color(fg).child(label))
         .when(!shortcut.is_empty(), |d| {
-            d.child(caption(shortcut, p).text_size(px(11.)).text_color(sc_fg))
+            d.child(
+                caption(shortcut, p)
+                    .text_size(rem_px(11.))
+                    .text_color(sc_fg),
+            )
         })
 }
 fn speed(v: f64) -> String {
@@ -1216,16 +1192,7 @@ pub fn render_download_progress(model: &DownloadProgressModel, p: Palette, cx: &
     };
     let state_icon: AnyElement = if retrying {
         let ic = icon("rotate-cw").size(px(12.)).text_color(accent_color);
-        if !model.reduce {
-            ic.with_animation(
-                ("retry-spin", model.job_id as usize),
-                Animation::new(Duration::from_millis(1200)).repeat(),
-                |i, t| i.rotate(Radians(t * std::f32::consts::TAU)),
-            )
-            .into_any_element()
-        } else {
-            ic.into_any_element()
-        }
+        crate::motion::spinner(ic, Duration::from_millis(1200))
     } else {
         let glyph = match model.state {
             State::Queued => "clock",
@@ -1247,40 +1214,21 @@ pub fn render_download_progress(model: &DownloadProgressModel, p: Palette, cx: &
     let mono = mono_font(cx);
 
     let bar_fill: Option<AnyElement> = match mode {
-        ProgressBarMode::Indeterminate => {
-            let static_left = (1.0 - INDETERMINATE_WIDTH) * 0.5;
-            if model.reduce {
-                Some(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(relative(static_left))
-                        .w(relative(INDETERMINATE_WIDTH))
-                        .min_w(px(PROGRESS_BAR_HEIGHT))
-                        .rounded_full()
-                        .bg(accent_color)
-                        .into_any_element(),
-                )
-            } else {
-                Some(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .w(relative(INDETERMINATE_WIDTH))
-                        .min_w(px(PROGRESS_BAR_HEIGHT))
-                        .rounded_full()
-                        .bg(accent_color)
-                        .with_animation(
-                            ("proc-indet", model.job_id as usize),
-                            Animation::new(Duration::from_millis(1600)).repeat(),
-                            |d, t| d.left(relative(indeterminate_pill_left(t))),
-                        )
-                        .into_any_element(),
-                )
-            }
-        }
+        ProgressBarMode::Indeterminate => Some(
+            crate::motion::essential_loop(
+                Duration::from_millis(1600),
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .w(relative(INDETERMINATE_WIDTH))
+                    .min_w(px(PROGRESS_BAR_HEIGHT))
+                    .rounded_full()
+                    .bg(accent_color),
+                |d, t| d.left(relative(indeterminate_pill_left(t))),
+            )
+            .into_any_element(),
+        ),
         ProgressBarMode::Determinate(fraction) => {
             let clamped = fraction.clamp(0.0, 1.0);
             if clamped >= 1.0 {
@@ -1384,7 +1332,7 @@ pub fn render_download_progress(model: &DownloadProgressModel, p: Palette, cx: &
                                 div()
                                     .flex_shrink_0()
                                     .font_family(mono.clone())
-                                    .text_size(px(11.))
+                                    .text_size(rem_px(11.))
                                     .text_color(p.dim)
                                     .child(b),
                             )
@@ -1393,7 +1341,7 @@ pub fn render_download_progress(model: &DownloadProgressModel, p: Palette, cx: &
                             d.child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_size(px(11.))
+                                    .text_size(rem_px(11.))
                                     .text_color(p.dim)
                                     .child("·"),
                             )
@@ -1402,7 +1350,7 @@ pub fn render_download_progress(model: &DownloadProgressModel, p: Palette, cx: &
                             let detail = div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(11.))
+                                .text_size(rem_px(11.))
                                 .text_color(if is_failed { p.failed } else { p.dim })
                                 .when(!is_failed, |r| r.font_family(mono.clone()))
                                 .child(text);
@@ -1427,19 +1375,19 @@ pub fn render_download_progress(model: &DownloadProgressModel, p: Palette, cx: &
                                 div()
                                     .flex_shrink_0()
                                     .font_family(mono.clone())
-                                    .text_size(px(11.))
+                                    .text_size(rem_px(11.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.text_secondary)
                                     .child(pct),
                             )
-                            .child(div().text_size(px(11.)).text_color(p.dim).child("·"))
+                            .child(div().text_size(rem_px(11.)).text_color(p.dim).child("·"))
                         })
                         .when_some(priority_el, |d, el| d.child(el))
                         .child(state_icon)
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(11.5))
+                                .text_size(rem_px(11.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(label_color)
                                 .child(state_text),
@@ -1501,14 +1449,14 @@ pub(crate) fn deleted_badge(id: impl Into<ElementId>, p: Palette) -> impl IntoEl
     row()
         .id(id)
         .flex_shrink_0()
-        .h(px(18.))
+        .h(rem_px(18.))
         .px(px(5.))
         .gap(px(4.))
         .rounded(px(5.))
         .border_1()
         .border_color(p.deleted.opacity(0.28))
         .text_color(p.deleted)
-        .text_size(px(11.))
+        .text_size(rem_px(11.))
         .tooltip(|w, cx| {
             crate::widgets::ClipxTooltip::new(i18n::t("tip-deleted-file")).build(w, cx)
         })
@@ -1562,14 +1510,14 @@ fn job_title(job: &Job, p: Palette, badge_id: &'static str, show_type_icon: bool
         row()
             .id(("deleted-badge", id))
             .flex_shrink_0()
-            .h(px(18.))
+            .h(rem_px(18.))
             .px(px(5.))
             .gap(px(4.))
             .rounded(px(5.))
             .border_1()
             .border_color(p.bad.opacity(0.28))
             .text_color(p.bad)
-            .text_size(px(11.))
+            .text_size(rem_px(11.))
             .tooltip(|w, cx| {
                 crate::widgets::ClipxTooltip::new(i18n::t("tip-deleted-file")).build(w, cx)
             })
@@ -2139,235 +2087,241 @@ impl Screen {
             .map(format_timestamp)
             .unwrap_or_else(|| "—".into());
         let state_text = job_status(&j);
+        let platform = detect_platform(&j.url);
         let platform_text = j.platform_name().unwrap_or_else(|| "—".into());
+        let platform_icon = platform.map_or("icons/link.svg", |info| info.icon_path);
+        let author = if j.meta.author.is_empty() {
+            "—".to_string()
+        } else {
+            j.meta.author.clone()
+        };
 
         w.open_dialog(cx, move |dialog, _, cx| {
             let mono = mono_font(cx);
-            let prop_row = |id_suffix: &'static str,
-                            label_key: &'static str,
-                            v: String,
-                            copy_val: Option<String>| {
+            let copy_button = |id_suffix: &'static str, val: String| {
+                crate::widgets::with_tooltip(
+                    SharedString::from(format!("tip-copy-prop-{id_suffix}")),
+                    i18n::t("tip-copy-value"),
+                    tool_plain(SharedString::from(format!("copy-prop-{id_suffix}")), "copy")
+                        .xsmall()
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(val.clone()))
+                        }),
+                )
+            };
+            let prop_label = |label_key: &'static str| {
+                caption(i18n::t(label_key), p).w(rems(10.)).flex_shrink_0()
+            };
+            // Technical values use the monospace family; prose values keep the UI font.
+            let prop_row = |label_key: &'static str, v: String, technical: bool| {
                 row()
+                    .w_full()
                     .items_start()
-                    .justify_between()
                     .gap_3()
-                    .child(caption(i18n::t(label_key), p).w(px(140.)).flex_shrink_0())
+                    .child(prop_label(label_key))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .font_family(mono.clone())
-                            .text_size(px(12.))
+                            .when(technical, |d| d.font_family(mono.clone()))
+                            .text_size(rem_px(12.))
                             .text_color(p.text)
                             .child(v),
                     )
-                    .when_some(copy_val, |d, val| {
-                        d.child(crate::widgets::with_tooltip(
-                            SharedString::from(format!("tip-copy-prop-{id_suffix}")),
-                            i18n::t("tip-copy-value"),
-                            tool_plain(
-                                SharedString::from(format!("copy-prop-{id_suffix}")),
-                                "copy",
-                            )
-                            .xsmall()
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(val.clone()))
-                            }),
-                        ))
-                    })
             };
-            let prop_slot_style = crate::media_slot::MediaSlotSize::Compact.style();
-            let mut body = col().gap(px(6.)).child(
-                crate::media_slot::media_slot_card_interactive(
-                    ("props-header", j.id as usize),
-                    prop_slot_style,
-                    false,
-                    false,
-                    p,
-                )
-                .mb_2()
-                .child(full_bleed_job_thumbnail(&j, prop_slot_style, p, true))
-                .child(crate::media_slot::media_slot_content(
-                    prop_slot_style,
-                    col()
+            let path_row = |id_suffix: &'static str, label_key: &'static str, v: String| {
+                prop_row(label_key, v.clone(), true).child(copy_button(id_suffix, v))
+            };
+            let url = j.url.clone();
+            let url_row = row()
+                .w_full()
+                .items_start()
+                .gap_3()
+                .child(prop_label("props-field-url"))
+                .child(
+                    row()
+                        .id("props-source-url")
                         .flex_1()
                         .min_w_0()
-                        .gap(px(3.))
+                        .items_start()
+                        .gap(px(6.))
+                        .cursor_pointer()
+                        .text_color(p.accent)
+                        .hover(|d| d.text_color(p.text))
+                        .on_click(move |_, _, _| clipx_platform::open_web_url(url.clone()))
+                        .child(
+                            Icon::default()
+                                .path(platform_icon)
+                                .size(px(14.))
+                                .mt(px(1.))
+                                .flex_shrink_0(),
+                        )
                         .child(
                             div()
-                                .w_full()
+                                .flex_1()
                                 .min_w_0()
-                                .line_clamp(2)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text)
-                                .child(j.name.clone()),
-                        )
-                        .child(caption(state_text.clone(), p)),
-                    None,
-                )),
-            );
-            body = body.child(prop_row(
-                "url",
-                "props-field-url",
-                j.url.clone(),
-                Some(j.url.clone()),
+                                .font_family(mono.clone())
+                                .text_size(rem_px(12.))
+                                .underline()
+                                .child(j.url.clone()),
+                        ),
+                )
+                .child(copy_button("url", j.url.clone()));
+            let section = |title_key: &'static str, separated: bool| {
+                col()
+                    .w_full()
+                    .flex_shrink_0()
+                    .gap(px(7.))
+                    .when(separated, |d| {
+                        d.pt_3().border_t_1().border_color(p.line.opacity(0.55))
+                    })
+                    .child(
+                        div()
+                            .text_size(rem_px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.dim)
+                            .child(i18n::t(title_key).to_uppercase()),
+                    )
+            };
+
+            let header_style = crate::media_slot::MediaSlotSize::Regular.style();
+            let header = crate::media_slot::media_slot_list_row_interactive(
+                ("props-header", j.id as usize),
+                header_style,
+                false,
+                false,
+                p,
+            )
+            .border_t_1()
+            .child(full_bleed_job_thumbnail(&j, header_style, p, true))
+            .child(crate::media_slot::media_slot_content(
+                header_style,
+                col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(5.))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .line_clamp(2)
+                            .text_size(rem_px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(j.name.clone()),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                Icon::default()
+                                    .path(platform_icon)
+                                    .size(px(13.))
+                                    .flex_shrink_0()
+                                    .text_color(p.accent),
+                            )
+                            .child(caption(platform_text.clone(), p).truncate())
+                            .child(caption("·", p))
+                            .child(caption(state_text.clone(), p).flex_shrink_0()),
+                    ),
+                None,
+            ));
+
+            let general = section("props-section-general", false)
+                .child(prop_row(
+                    "props-field-platform",
+                    platform_text.clone(),
+                    false,
+                ))
+                .child(prop_row("props-field-author", author.clone(), false))
+                .child(url_row);
+
+            let mut media = section("props-section-media", true).child(prop_row(
+                "props-field-format",
+                j.output.to_uppercase(),
+                true,
             ));
             if body_is_playlist {
                 let target = j.target_playlist_count();
                 let is_partial = j.playlist_selected_count > 0
                     && j.playlist_total > 0
                     && j.playlist_selected_count < j.playlist_total;
-                body = body
+                media = media
                     .child(prop_row(
-                        "folder",
-                        "props-field-folder",
-                        folder_path.clone(),
-                        Some(folder_path.clone()),
-                    ))
-                    .child(prop_row(
-                        "platform",
-                        "props-field-platform",
-                        platform_text.clone(),
-                        None,
-                    ))
-                    .child(prop_row(
-                        "author",
-                        "props-field-author",
-                        if j.meta.author.is_empty() {
-                            "—".into()
-                        } else {
-                            j.meta.author.clone()
-                        },
-                        None,
-                    ))
-                    .child(prop_row(
-                        "format",
-                        "props-field-format",
-                        j.output.to_uppercase(),
-                        None,
-                    ))
-                    .child(prop_row(
-                        "total",
                         "props-field-total-videos",
                         if j.playlist_total > 0 {
                             j.playlist_total.to_string()
                         } else {
                             "—".into()
                         },
-                        None,
-                    ));
-                if is_partial {
-                    body = body.child(prop_row(
-                        "selected",
-                        "props-field-selected-videos",
-                        j.playlist_selected_count.to_string(),
-                        None,
-                    ));
-                }
-                body = body
+                        true,
+                    ))
+                    .when(is_partial, |d| {
+                        d.child(prop_row(
+                            "props-field-selected-videos",
+                            j.playlist_selected_count.to_string(),
+                            true,
+                        ))
+                    })
                     .child(prop_row(
-                        "done",
                         "props-field-completed-videos",
                         if target > 0 {
                             format!("{}/{target}", j.playlist_done)
                         } else {
                             j.playlist_done.to_string()
                         },
-                        None,
+                        true,
                     ))
                     .child(prop_row(
-                        "failed",
                         "props-field-failed-videos",
                         j.playlist_failed.to_string(),
-                        None,
-                    ))
-                    .child(prop_row(
-                        "size",
-                        "props-field-total-size",
-                        size.clone(),
-                        None,
-                    ))
-                    .child(prop_row(
-                        "added",
-                        "props-field-added",
-                        created.clone(),
-                        None,
-                    ))
-                    .child(prop_row(
-                        "completed",
-                        "props-field-completed",
-                        completed.clone(),
-                        None,
+                        true,
                     ));
             } else {
-                body = body
-                    .child(prop_row(
-                        "file",
-                        "props-field-path",
-                        file_path.clone(),
-                        Some(file_path.clone()),
-                    ))
-                    .child(prop_row(
-                        "platform",
-                        "props-field-platform",
-                        platform_text.clone(),
-                        None,
-                    ))
-                    .child(prop_row(
-                        "author",
-                        "props-field-author",
-                        if j.meta.author.is_empty() {
-                            "—".into()
-                        } else {
-                            j.meta.author.clone()
-                        },
-                        None,
-                    ))
-                    .child(prop_row(
-                        "format",
-                        "props-field-format",
-                        j.output.to_uppercase(),
-                        None,
-                    ))
-                    .child(prop_row(
-                        "codecs",
-                        "props-field-codecs",
-                        codecs.clone(),
-                        None,
-                    ))
-                    .child(prop_row("res", "props-field-resolution", res.clone(), None))
-                    .child(prop_row("fps", "props-field-fps", fps.clone(), None))
-                    .child(prop_row(
-                        "bitrate",
-                        "props-field-bitrate",
-                        bitrate.clone(),
-                        None,
-                    ))
-                    .child(prop_row(
-                        "duration",
-                        "props-field-duration",
-                        duration.clone(),
-                        None,
-                    ))
-                    .child(prop_row("size", "props-field-size", size.clone(), None))
-                    .child(prop_row(
-                        "added",
-                        "props-field-added",
-                        created.clone(),
-                        None,
-                    ))
-                    .child(prop_row(
-                        "completed",
-                        "props-field-completed",
-                        completed.clone(),
-                        None,
-                    ));
+                media = media
+                    .child(prop_row("props-field-codecs", codecs.clone(), true))
+                    .when(!is_audio, |d| {
+                        d.child(prop_row("props-field-resolution", res.clone(), true))
+                            .child(prop_row("props-field-fps", fps.clone(), true))
+                    })
+                    .child(prop_row("props-field-bitrate", bitrate.clone(), true))
+                    .child(prop_row("props-field-duration", duration.clone(), true));
             }
+
+            let file = section("props-section-file", true);
+            let file = if body_is_playlist {
+                file.child(prop_row("props-field-total-size", size.clone(), true))
+                    .child(path_row(
+                        "folder",
+                        "props-field-folder",
+                        folder_path.clone(),
+                    ))
+            } else {
+                file.child(prop_row("props-field-size", size.clone(), true))
+                    .child(path_row("file", "props-field-path", file_path.clone()))
+            };
+
+            let dates = section("props-section-dates", true)
+                .child(prop_row("props-field-added", created.clone(), true))
+                .child(prop_row("props-field-completed", completed.clone(), true));
+
             dialog
                 .centered()
-                .w(px(520.))
+                .w(px(540.))
                 .title(i18n::t("props-title"))
-                .child(body)
+                .child(
+                    col()
+                        .w_full()
+                        .gap_3()
+                        .child(header)
+                        .child(general)
+                        .child(media)
+                        .child(file)
+                        .child(dates),
+                )
                 .footer(
                     row().justify_end().child(
                         Button::new("close-props")
@@ -2963,7 +2917,7 @@ impl Screen {
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(15.))
+                        .text_size(rem_px(15.))
                         .child(title),
                 )
                 .child(caption(hint, p));
@@ -3022,7 +2976,7 @@ impl Screen {
                         .child(
                             caption(i18n::t(group_key), p)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(11.5))
+                                .text_size(rem_px(11.5))
                                 .text_color(p.dim),
                         ),
                 );
@@ -3273,7 +3227,7 @@ impl Screen {
                                 .items_center()
                                 .child(
                                     div()
-                                        .text_size(px(13.))
+                                        .text_size(rem_px(13.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.text)
                                         .child(i18n::t("playlist-popover-title")),
@@ -3286,7 +3240,7 @@ impl Screen {
                                 .flex_shrink_0()
                                 .gap(px(8.))
                                 .px(px(10.))
-                                .h(px(32.))
+                                .h(rem_px(32.))
                                 .rounded(px(7.))
                                 .border_1()
                                 .border_color(p.line)
@@ -3407,7 +3361,7 @@ impl Screen {
                                                                 .w_full()
                                                                 .min_w_0()
                                                                 .truncate()
-                                                                .text_size(px(12.5))
+                                                                .text_size(rem_px(12.5))
                                                                 .font_weight(FontWeight::MEDIUM)
                                                                 .text_color(p.text)
                                                                 .child(title_disp),
@@ -3415,7 +3369,7 @@ impl Screen {
                                                         .when_some(dur_str, |d, ds| {
                                                             d.child(
                                                                 caption(ds, p)
-                                                                    .text_size(px(11.))
+                                                                    .text_size(rem_px(11.))
                                                                     .text_color(p.dim),
                                                             )
                                                         }),

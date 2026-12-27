@@ -3,7 +3,12 @@ pub mod formats;
 pub mod probe;
 
 pub use ffmpeg::{ProgressUpdate, finalize_temp_file, parse_ffmpeg_progress_line};
-pub use formats::{MediaCategory, OutputFormat, RESOLUTION_OPTIONS, VIDEO_FPS_OPTIONS};
+pub use formats::{
+    MediaCategory, MediaInputRejection, OutputFormat, RESOLUTION_OPTIONS,
+    SUPPORTED_AUDIO_INPUT_EXTENSIONS, SUPPORTED_VIDEO_INPUT_EXTENSIONS, VIDEO_FPS_OPTIONS,
+    check_media_input, is_supported_media_input, media_input_rejection_notice,
+    partition_media_inputs,
+};
 pub use probe::{
     FfmpegCapabilities, HwBackend, HwEncoder, SourceMediaInfo, detect_capabilities,
     extract_thumbnail, probe_media, validate_hw_encoder,
