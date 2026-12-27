@@ -20,7 +20,7 @@
   </p>
 
   <p>
-    <sub>New release available: <a href="https://github.com/vegecederi/ClipX/releases/tag/v26.4.1"><strong>ClipX v26.4.1</strong></a>
+    <sub>New release available: <a href="https://github.com/vegecederi/ClipX/releases/tag/v26.4.2"><strong>ClipX v26.4.2</strong></a>
     </sub>
   </p>
 
