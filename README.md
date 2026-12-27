@@ -1,5 +1,7 @@
 <div align="center">
-  <img src="docs/media/banner.svg" alt="ClipX — Your media. Your way." width="100%">
+  <table align="center" cellpadding="12" cellspacing="0" bgcolor="#1f2937">
+    <tr><td align="center"><img src="assets/icons/app/full.svg" alt="ClipX" width="240"></td></tr>
+  </table>
 
   <p>
     <strong>Everything you need to download, convert and compress media.</strong><br>
@@ -12,6 +14,8 @@
     </a>
   </p>
 
+  <p><sub><a href="https://vegecederi.github.io/ClipX/">Official website</a></sub></p>
+
   <p>
     <a href="https://github.com/vegecederi/ClipX/releases/latest"><img src="https://img.shields.io/github/v/release/vegecederi/ClipX?style=flat-square&label=Latest%20release&color=355ece" alt="Latest release" height="20"></a>
     <img src="https://img.shields.io/badge/Windows-x86__64-0078d4?style=flat-square&logo=windows&logoColor=white" alt="Windows x86_64" height="20">
@@ -20,7 +24,7 @@
   </p>
 
   <p>
-    <sub>New release available: <a href="https://github.com/vegecederi/ClipX/releases/tag/v26.4.2"><strong>ClipX v26.4.2</strong></a>
+    <sub>Latest version: <a href="https://github.com/vegecederi/ClipX/releases/tag/v26.4.2"><strong>ClipX v26.4.2</strong></a>
     </sub>
   </p>
 
@@ -37,10 +41,6 @@
     <a href="#build-guide">Build guide</a>
   </p>
 </div>
-
-<p>
-  <img src="docs/media/preview.png" alt="ClipX application preview" width="100%">
-</p>
 
 ---
 
