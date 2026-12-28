@@ -37,7 +37,7 @@ pub fn format_public_version(semver: &str) -> String {
     }
 }
 
-/// Public release version without leading `'v'`, e.g. `"26.4.2"`.
+/// Public release version without leading `'v'`, e.g. `"26.5"`.
 pub fn app_version_public() -> String {
     format_public_version(APP_VERSION_SEMVER)
 }
@@ -48,17 +48,17 @@ pub fn format_short_version(semver: &str) -> String {
     format!("v{}", format_public_version(semver))
 }
 
-/// Short application version derived from `CARGO_PKG_VERSION`, e.g. `"v26.4.2"`.
+/// Short application version derived from `CARGO_PKG_VERSION`, e.g. `"v26.5"`.
 pub fn app_version_short() -> String {
     format_short_version(APP_VERSION_SEMVER)
 }
 
-/// Display version string, e.g. `"v26.4.2"`.
+/// Display version string, e.g. `"v26.5"`.
 pub fn app_version_display() -> String {
     app_version_short()
 }
 
-/// Full CLI `--version` string (e.g. `"ClipX v26.4.2"`, or `"ClipX v26.4 (26.4.0)"`).
+/// Full CLI `--version` string (e.g. `"ClipX v26.4.2"`, or `"ClipX v26.5 (26.5.0)"`).
 pub fn app_version_cli() -> String {
     let public = app_version_public();
     if public == APP_VERSION_SEMVER {
@@ -249,6 +249,23 @@ pub struct CompressorPrefs {
 }
 
 impl Default for CompressorPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            output_dir: PathBuf::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrimmerPrefs {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    pub output_dir: PathBuf,
+}
+
+impl Default for TrimmerPrefs {
     fn default() -> Self {
         Self {
             enabled: true,
@@ -491,6 +508,8 @@ pub struct Settings {
     pub converter: ConverterPrefs,
     #[serde(default)]
     pub compressor: CompressorPrefs,
+    #[serde(default)]
+    pub trimmer: TrimmerPrefs,
     pub sections: SettingsSections,
 
     // Advanced · Network
@@ -581,6 +600,7 @@ impl Default for Settings {
             terminal: TerminalPrefs::default(),
             converter: ConverterPrefs::default(),
             compressor: CompressorPrefs::default(),
+            trimmer: TrimmerPrefs::default(),
             sections: SettingsSections::default(),
             limit_speed: false,
             speed_limit: 0,
@@ -1578,11 +1598,11 @@ mod tests {
     #[test]
     fn centralized_version_helpers_match_v26_4_1() {
         assert_eq!(APP_NAME, "ClipX");
-        assert_eq!(APP_VERSION_SEMVER, "26.4.2");
-        assert_eq!(app_version_public(), "26.4.2");
-        assert_eq!(app_version_short(), "v26.4.2");
-        assert_eq!(app_version_display(), "v26.4.2");
-        assert_eq!(app_version_cli(), "ClipX v26.4.2");
+        assert_eq!(APP_VERSION_SEMVER, "26.5.0");
+        assert_eq!(app_version_public(), "26.5");
+        assert_eq!(app_version_short(), "v26.5");
+        assert_eq!(app_version_display(), "v26.5");
+        assert_eq!(app_version_cli(), "ClipX v26.5 (26.5.0)");
         assert_eq!(format_public_version("26.4.0"), "26.4");
         assert_eq!(format_public_version("26.4.1"), "26.4.1");
         assert_eq!(format_public_version("26.4.2"), "26.4.2");
@@ -1604,6 +1624,7 @@ mod tests {
         let parsed: Settings = serde_json::from_str(r#"{"terminal":{"enabled":false}}"#).unwrap();
         assert!(parsed.converter.enabled);
         assert!(parsed.compressor.enabled);
+        assert!(parsed.trimmer.enabled);
         assert!(parsed.compressor.output_dir.as_os_str().is_empty());
         assert!(parsed.terminal.show_in_sidebar);
         assert!(!parsed.terminal.enabled);

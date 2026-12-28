@@ -131,13 +131,14 @@ fn is_tool_media_file(path: &std::path::Path) -> bool {
     path.is_file() && clipx_media::is_supported_media_input(path)
 }
 
-/// Extensible media Tools submenu definition so future tools (e.g. Media Trimmer)
+/// Extensible media Tools submenu definition so future tools (e.g. Trimmer)
 /// can be appended in one place with unified availability rules.
 struct ToolsMenuData {
     id: i64,
     can_terminal: bool,
     can_convert: bool,
     can_compress: bool,
+    can_trim: bool,
     file_path: PathBuf,
     weak: WeakEntity<Screen>,
     p: Palette,
@@ -145,7 +146,7 @@ struct ToolsMenuData {
 
 impl ToolsMenuData {
     fn any_available(&self) -> bool {
-        self.can_terminal || self.can_convert || self.can_compress
+        self.can_terminal || self.can_convert || self.can_compress || self.can_trim
     }
 }
 
@@ -170,6 +171,9 @@ fn tools_submenu(
     let can_terminal = data.can_terminal;
     let can_convert = data.can_convert;
     let can_compress = data.can_compress;
+    let can_trim = data.can_trim;
+    let fp_trim = data.file_path.clone();
+    let w_trim = data.weak.clone();
     let fp_conv = data.file_path.clone();
     let fp_cmp = data.file_path;
     let w_term = data.weak.clone();
@@ -182,6 +186,8 @@ fn tools_submenu(
         cx,
         move |sub, _, _| {
             let fp_conv = fp_conv.clone();
+            let fp_trim = fp_trim.clone();
+            let w_trim = w_trim.clone();
             let fp_cmp = fp_cmp.clone();
             let w_term = w_term.clone();
             let w_conv = w_conv.clone();
@@ -242,6 +248,26 @@ fn tools_submenu(
                         }
                         let _ = w_cmp.update(cx, |s, cx| {
                             s.add_files_to_compressor(vec![fp_cmp.clone()], true, w, cx);
+                        });
+                    }),
+                )
+                .item(
+                    PopupMenuItem::element(move |_, _| {
+                        menu_row_enabled(i18n::t("ctx-trim-media"), "", can_trim, p)
+                    })
+                    .icon(icon("scissors").small().text_color(if can_trim {
+                        p.dim
+                    } else {
+                        p.dim.opacity(0.4)
+                    }))
+                    .disabled(!can_trim)
+                    .accessibility_label(i18n::t("ctx-trim-media"))
+                    .on_click(move |_, w, cx| {
+                        if !can_trim {
+                            return;
+                        }
+                        let _ = w_trim.update(cx, |s, cx| {
+                            s.open_in_trimmer(fp_trim.clone(), w, cx);
                         });
                     }),
                 )
@@ -324,6 +350,7 @@ fn populate_completed_menu(
         can_terminal: true,
         can_convert: !data.is_playlist && is_tool_media_file(&fp_tools),
         can_compress: !data.is_playlist && is_tool_media_file(&fp_tools),
+        can_trim: !data.is_playlist && is_tool_media_file(&fp_tools),
         file_path: fp_tools,
         weak: data.weak.clone(),
         p,
@@ -570,6 +597,7 @@ fn populate_stopped_menu(
         can_terminal: true,
         can_convert: false,
         can_compress: false,
+        can_trim: false,
         file_path: PathBuf::new(),
         weak: data.weak.clone(),
         p,
@@ -1537,7 +1565,11 @@ impl Screen {
                 !j.history_hidden
                     && matches!(j.state, State::Completed | State::Failed | State::Cancelled)
             }
-            Page::Converter | Page::Compressor | Page::Terminal | Page::Settings => false,
+            Page::Converter
+            | Page::Compressor
+            | Page::Trimmer
+            | Page::Terminal
+            | Page::Settings => false,
         }
     }
     pub fn visible(&self, cx: &App) -> Vec<usize> {
@@ -2691,6 +2723,7 @@ impl Screen {
                         can_terminal: true,
                         can_convert: false,
                         can_compress: false,
+                        can_trim: false,
                         file_path: PathBuf::new(),
                         weak: weak.clone(),
                         p,
@@ -2893,9 +2926,11 @@ impl Screen {
                         i18n::t("empty-history-title"),
                         i18n::t("empty-history-desc"),
                     ),
-                    Page::Converter | Page::Compressor | Page::Terminal | Page::Settings => {
-                        ("settings", String::new(), String::new())
-                    }
+                    Page::Converter
+                    | Page::Compressor
+                    | Page::Trimmer
+                    | Page::Terminal
+                    | Page::Settings => ("settings", String::new(), String::new()),
                 }
             };
             let empty_view = col()
@@ -2968,9 +3003,11 @@ impl Screen {
                 body = body.child(
                     row()
                         .w_full()
-                        .px_4()
-                        .pt(px(10.))
-                        .pb(px(5.))
+                        .flex_shrink_0()
+                        .h(rem_px(32.))
+                        .items_center()
+                        // Lines up with the text column padding of the media slots.
+                        .px(px(crate::media_slot::MediaSlotSize::History.style().pad_x))
                         .border_b_1()
                         .border_color(p.line.opacity(0.45))
                         .child(

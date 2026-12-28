@@ -104,7 +104,11 @@ pub(crate) fn total_active_operations(cx: &App) -> usize {
             conv + cmp
         })
         .unwrap_or(0);
-    dl + tool_ops
+    let trim = c
+        .trimmer
+        .as_ref()
+        .is_some_and(|t| t.read(cx).is_exporting());
+    dl + tool_ops + usize::from(trim)
 }
 
 /// Configures whether `clipx-app` should silently apply a prepared update upon exit.

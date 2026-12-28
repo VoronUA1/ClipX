@@ -111,8 +111,6 @@ search-downloads = Pesquisar downloads
 search-favorites = Pesquisar favoritos
 search-history = Pesquisar no histórico
 search-terminal = Pesquisar no terminal
-search-converter = Pesquisar conversões
-search-compressor = Pesquisar compressões
 placeholder-filename = Insira um nome de arquivo...
 placeholder-folder = Selecione uma pasta...
 
@@ -160,7 +158,8 @@ empty-terminal-title = Nenhuma saída de processo
 empty-terminal-desc = A saída dos processos aparecerá aqui.
 
 ## Bandeja e notificações
-tray-show = Mostrar ClipX
+tray-toggle = Mostrar/Ocultar ClipX
+tray-open-downloads = Abrir pasta de downloads
 tray-quit = Sair do ClipX
 notif-completed-title = Download concluído
 notif-failed-title = Falha no download
@@ -664,8 +663,7 @@ err-rename-failed = Não foi possível renomear no disco: { $reason }
 
 ## Conversor de Mídia
 conv-drop-title = Arraste arquivos de mídia aqui
-conv-drop-desc = Ou clique em Adicionar arquivos para converter vídeos e áudios locais.
-conv-add-files = Adicionar arquivos
+conv-drop-desc = Ou clique em Abrir mídia para converter vídeos e áudios locais.
 conv-convert-selected = Converter selecionado
 conv-convert-all = Converter todos
 conv-queue-title = Mídias adicionadas
@@ -751,8 +749,7 @@ terminal-source-ffmpeg = FFmpeg
 
 ## Compressor de Mídia
 cmp-drop-title = Arraste arquivos de mídia para comprimir
-cmp-drop-desc = Arraste vídeos ou áudios — ou clique em Adicionar arquivos para reduzir o tamanho.
-cmp-add-files = Adicionar arquivos
+cmp-drop-desc = Arraste vídeos ou áudios — ou clique em Abrir mídia para reduzir o tamanho.
 cmp-queue-title = Mídias adicionadas
 cmp-queue-count-one = 1 arquivo pronto
 cmp-queue-count-many = { $count } arquivos prontos
@@ -1168,3 +1165,51 @@ tool-status-running = { $count } em andamento
 tool-status-done = Concluídos: { $count }
 tool-status-failed = Com falha: { $count }
 action-select-profile = Selecionar perfil
+
+## Trimmer
+nav-trimmer = Trimmer
+ctx-trim-media = Recortar mídia
+settings-tools-trimmer-enabled = Trimmer
+settings-tools-trimmer-enabled-desc = Exibe a ferramenta de recorte de vídeo e áudio.
+media-open = Abrir mídia
+trim-close = Fechar mídia
+trim-no-media = Nenhuma mídia aberta
+trim-empty-title = Abra um vídeo ou áudio
+trim-empty-hint = Escolha em Abrir mídia, arraste o arquivo para cá ou use “Recortar mídia” em um download.
+trim-loading = Lendo a mídia…
+trim-analyzing = Analisando o áudio…
+trim-open-failed = Não foi possível abrir este arquivo
+trim-audio-unavailable = Saída de áudio indisponível: a prévia fica sem som. O áudio é mantido na exportação.
+trim-play = Reproduzir (Espaço)
+trim-pause = Pausar (Espaço)
+trim-back = Voltar 5 segundos
+trim-forward = Avançar 5 segundos
+trim-prev-frame = Quadro anterior (←)
+trim-next-frame = Próximo quadro (→)
+trim-set-start = Definir início no cursor (I)
+trim-set-end = Definir fim no cursor (O)
+trim-play-selection = Reproduzir seleção (P)
+trim-mute = Silenciar (M)
+trim-zoom-in = Aproximar (+, Ctrl+rolagem)
+trim-zoom-out = Afastar (−)
+trim-fit = Ajustar linha do tempo (0)
+trim-start = Início
+trim-end = Fim
+trim-duration = Duração
+trim-reset = Selecionar tudo (R)
+trim-accurate = Recorte preciso
+trim-lossless = Recorte sem perdas
+trim-accurate-note = Cortes exatos. A mídia é recodificada, mantendo os codecs de origem quando há codificador disponível.
+trim-lossless-note = Sem recodificação. O início recua até o keyframe anterior e alguns formatos podem variar levemente o corte.
+trim-keyframe-note = Sem recodificação. O arquivo começará em { $time }, { $delta } s antes da sua marca.
+trim-name-placeholder = Nome do arquivo (opcional)
+trim-export = Exportar
+trim-notif-done = Recorte concluído
+trim-notif-failed = Falha no recorte
+media-from-computer = Do computador…
+media-from-library = Da biblioteca
+media-library-empty = Nenhuma mídia baixada
+trim-export-settings = Configurações de exportação
+trim-method = Método de recorte
+trim-file-name = Nome do arquivo de saída
+trim-destination = Pasta de destino

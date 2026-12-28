@@ -3,6 +3,7 @@
 //! the action bar and the compact rows the settings are built from.
 
 use super::*;
+use crate::design::paragraph;
 use gpui::ExternalPaths;
 
 /// Disclosure state of one tool page; kept for the session only.
@@ -32,13 +33,49 @@ pub(crate) struct ListPanel {
     pub total: usize,
     pub rows: Vec<AnyElement>,
     pub clear_completed: Option<AnyElement>,
-    pub add_label: String,
     pub drop_icon: &'static str,
     pub drop_title: String,
     pub drop_desc: String,
     pub drag_active: fn(&mut Screen) -> &mut bool,
     pub pick_files: fn(&mut Screen, &mut Window, &mut Context<Screen>),
     pub add_files: fn(&mut Screen, Vec<PathBuf>, bool, &mut Window, &mut Context<Screen>),
+}
+
+/// Centred invitation shown by the media tools while nothing is open.
+pub(crate) fn empty_state(
+    glyph: &str,
+    title: String,
+    hint: String,
+    drag_over: bool,
+    p: Palette,
+) -> Div {
+    let highlight = if drag_over { p.accent } else { p.dim };
+    col()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .px_5()
+        .bg(p.console_bg)
+        .when(drag_over, |d| d.bg(p.accent.opacity(0.08)))
+        .child(icon(glyph).size(px(30.)).text_color(highlight))
+        .child(
+            div()
+                .w_full()
+                .text_center()
+                .whitespace_normal()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(rem_px(14.))
+                .child(title),
+        )
+        .child(
+            div()
+                .w_full()
+                .max_w(px(440.))
+                .child(paragraph(hint, p).text_center()),
+        )
 }
 
 /// Media list with its header, the drop target and independent scrolling.
@@ -54,7 +91,6 @@ pub(crate) fn list_panel(
         total,
         rows,
         clear_completed,
-        add_label,
         drop_icon,
         drop_title,
         drop_desc,
@@ -64,15 +100,19 @@ pub(crate) fn list_panel(
     } = list;
     let empty = total == 0;
 
+    let weak = cx.weak_entity();
     let add_button = || {
-        Button::new((id, 1usize))
-            .outline()
-            .h(rem_px(30.))
-            .px_3()
-            .rounded_full()
-            .icon(icon("plus").size(px(13.)).text_color(p.accent))
-            .label(add_label.clone())
-            .on_click(cx.listener(move |s, _, w, cx| pick_files(s, w, cx)))
+        let (computer, library) = (weak.clone(), weak.clone());
+        crate::media_picker::open_media_button(
+            (id, 1usize),
+            false,
+            move |w, cx| {
+                let _ = computer.update(cx, |s, cx| pick_files(s, w, cx));
+            },
+            move |path, w, cx| {
+                let _ = library.update(cx, |s, cx| add_files(s, vec![path], false, w, cx));
+            },
+        )
     };
 
     let header = row()
@@ -123,55 +163,9 @@ pub(crate) fn list_panel(
     };
 
     let body: AnyElement = if empty {
-        div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .p_4()
-            .child(drop_frame(
-                col()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(8.))
-                    .px_5()
-                    .child(icon(drop_icon).size(px(28.)).text_color(if drag_over {
-                        p.accent
-                    } else {
-                        p.dim
-                    }))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(rem_px(14.))
-                            .child(drop_title),
-                    )
-                    .child(
-                        caption(drop_desc, p)
-                            .max_w(px(440.))
-                            .whitespace_normal()
-                            .text_center(),
-                    ),
-            ))
-            .into_any_element()
+        empty_state(drop_icon, drop_title, drop_desc, drag_over, p).into_any_element()
     } else {
-        let content: AnyElement = if rows.is_empty() {
-            col()
-                .w_full()
-                .py_6()
-                .items_center()
-                .gap(px(4.))
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(i18n::t("empty-search-title")),
-                )
-                .child(caption(i18n::t("empty-search-desc"), p))
-                .into_any_element()
-        } else {
-            col().w_full().children(rows).into_any_element()
-        };
+        let content = col().w_full().children(rows);
         col()
             .flex_1()
             .min_h_0()
@@ -521,7 +515,7 @@ pub(crate) fn setting_row(
                 .child(div().flex_shrink_0().child(control)),
         )
         .when_some(note, |d, note| {
-            d.child(caption(note, p).text_size(rem_px(10.5)).whitespace_normal())
+            d.child(paragraph(note, p).text_size(rem_px(10.5)))
         })
         .into_any_element()
 }
@@ -591,14 +585,14 @@ pub(crate) fn select(
 }
 
 /// Output folder with its open and browse actions.
-pub(crate) fn destination(
+pub(crate) fn destination<T: 'static>(
     id: &'static str,
     label: String,
     open_label: String,
     path: PathBuf,
-    browse: impl Fn(&mut Screen, &mut Window, &mut Context<Screen>) + 'static,
+    browse: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
     p: Palette,
-    cx: &Context<Screen>,
+    cx: &Context<T>,
 ) -> AnyElement {
     let display = path.display().to_string();
     let button = |suffix: usize, glyph: &'static str| {

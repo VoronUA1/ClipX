@@ -11,7 +11,7 @@ from unittest.mock import patch
 import release_assets as assets
 
 REPO = "vegecederi/ClipX"
-TAG = "v26.4.2"
+TAG = "v26.5"
 COMMIT = "a" * 40
 WORKFLOW = {"id": 42, "path": assets.WORKFLOW}
 RUN = {

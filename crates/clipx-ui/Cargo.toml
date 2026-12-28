@@ -1,6 +1,6 @@
 [package]
 name="clipx-ui"
-version="26.4.2"
+version="26.5.0"
 edition="2024"
 license="MIT"
 repository="https://github.com/vegecederi/ClipX"
@@ -12,6 +12,7 @@ clipx-compressor={path="../clipx-compressor"}
 clipx-converter={path="../clipx-converter"}
 clipx-downloader={path="../clipx-downloader"}
 clipx-media={path="../clipx-media"}
+clipx-trimmer={path="../clipx-trimmer"}
 clipx-platform={path="../clipx-platform"}
 clipx-storage={path="../clipx-storage"}
 clipx-updater={path="../clipx-updater"}

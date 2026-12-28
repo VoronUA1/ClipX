@@ -177,6 +177,17 @@ fn populate_compressor_menu(
     let src_copy = data.source_path.display().to_string();
     let out_copy = data.output_path.as_ref().map(|op| op.display().to_string());
     let mut m = menu.min_w(px(220.));
+    if !deleted {
+        let (weak, path) = (data.weak.clone(), data.source_path.clone());
+        m = m.item(
+            PopupMenuItem::element(move |_, _| library::menu_row(i18n::t("ctx-trim-media"), "", p))
+                .icon(icon("scissors").small().text_color(p.dim))
+                .accessibility_label(i18n::t("ctx-trim-media"))
+                .on_click(move |_, w, cx| {
+                    let _ = weak.update(cx, |s, cx| s.open_in_trimmer(path.clone(), w, cx));
+                }),
+        );
+    }
 
     if state == CompressorState::Completed {
         if let Some(op) = data.output_path.clone() {
@@ -587,20 +598,7 @@ impl Screen {
             main_w - tool_layout::panel_width()
         };
 
-        let query = if self.searching {
-            self.search.read(cx).value().trim().to_lowercase()
-        } else {
-            String::new()
-        };
-        let visible_jobs: Vec<&CompressorJob> = cmp
-            .jobs
-            .iter()
-            .filter(|j| {
-                query.is_empty()
-                    || j.source.file_name.to_lowercase().contains(&query)
-                    || j.source.ext.to_lowercase().contains(&query)
-            })
-            .collect();
+        let visible_jobs: Vec<&CompressorJob> = cmp.jobs.iter().collect();
         let selected = visible_jobs
             .iter()
             .copied()
@@ -641,7 +639,6 @@ impl Screen {
                     .map(|job| self.compressor_job_row(job, list_w, p, cx))
                     .collect(),
                 clear_completed,
-                add_label: i18n::t("cmp-add-files"),
                 drop_icon: "minimize-2",
                 drop_title: i18n::t("cmp-drop-title"),
                 drop_desc: i18n::t("cmp-drop-desc"),

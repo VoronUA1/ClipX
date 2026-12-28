@@ -161,6 +161,7 @@ entries! {
     ToolsGeneralSub {
         "tools-converter-enabled": "settings-tools-converter-enabled", "settings-tools-converter-enabled-desc";
         "tools-compressor-enabled": "settings-tools-compressor-enabled", "settings-tools-compressor-enabled-desc";
+        "tools-trimmer-enabled": "settings-tools-trimmer-enabled", "settings-tools-trimmer-enabled-desc";
         "tools-terminal-enabled": "settings-tools-terminal-enabled", "settings-tools-terminal-enabled-desc";
         "tools-accel": "settings-tools-accel", "settings-tools-accel-desc" => "gpu hardware";
         "tools-max-concurrent": "settings-tools-max-concurrent", "settings-tools-max-concurrent-desc";

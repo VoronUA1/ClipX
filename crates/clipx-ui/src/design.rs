@@ -877,6 +877,17 @@ pub fn caption(s: impl Into<SharedString>, p: Palette) -> Div {
         .child(s.into())
 }
 
+/// Secondary descriptive text that wraps to its container instead of being truncated.
+pub fn paragraph(s: impl Into<SharedString>, p: Palette) -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .whitespace_normal()
+        .text_size(rem_px(SECONDARY))
+        .text_color(p.dim)
+        .child(s.into())
+}
+
 /// Shared fixed minimalist page header used by every tab in the main ClipX window.
 /// Blends seamlessly into the content area background (`p.bg`) without a bottom
 /// divider, shadow, or decorative separator while keeping content strictly below it

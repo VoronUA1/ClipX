@@ -112,8 +112,6 @@ search-downloads = Search downloads
 search-favorites = Search favorites
 search-history = Search history
 search-terminal = Search terminal
-search-converter = Search conversions
-search-compressor = Search compressions
 placeholder-filename = Enter a filename...
 placeholder-folder = Select a folder...
 
@@ -161,7 +159,8 @@ empty-terminal-title = No process output
 empty-terminal-desc = Process output will appear here.
 
 ## Tray & notifications
-tray-show = Show ClipX
+tray-toggle = Show/Hide ClipX
+tray-open-downloads = Open Downloads Folder
 tray-quit = Quit ClipX
 notif-completed-title = Download completed
 notif-failed-title = Download failed
@@ -665,8 +664,7 @@ err-rename-failed = Could not rename on disk: { $reason }
 
 ## Media Converter
 conv-drop-title = Drop media files here
-conv-drop-desc = Or click Add files to convert local videos and audio.
-conv-add-files = Add files
+conv-drop-desc = Or click Open Media to convert local videos and audio.
 conv-convert-selected = Convert selected
 conv-convert-all = Convert all
 conv-queue-title = Added media
@@ -752,8 +750,7 @@ terminal-source-ffmpeg = FFmpeg
 
 ## Media Compressor
 cmp-drop-title = Drop media files to compress
-cmp-drop-desc = Drag and drop videos or audio — or click Add files to reduce file size.
-cmp-add-files = Add files
+cmp-drop-desc = Drag and drop videos or audio — or click Open Media to reduce file size.
 cmp-queue-title = Added media
 cmp-queue-count-one = 1 file ready
 cmp-queue-count-many = { $count } files ready
@@ -1169,3 +1166,51 @@ tool-status-running = { $count } in progress
 tool-status-done = { $count } completed
 tool-status-failed = { $count } failed
 action-select-profile = Select Profile
+
+## Trimmer
+nav-trimmer = Trimmer
+ctx-trim-media = Trim media
+settings-tools-trimmer-enabled = Trimmer
+settings-tools-trimmer-enabled-desc = Show the video and audio trimming tool.
+media-open = Open Media
+trim-close = Close media
+trim-no-media = No media open
+trim-empty-title = Open a video or audio file
+trim-empty-hint = Choose it with Open Media, drop it here, or use “Trim media” on a download.
+trim-loading = Reading media…
+trim-analyzing = Analyzing audio…
+trim-open-failed = This file could not be opened
+trim-audio-unavailable = Audio output is unavailable: the preview is silent. Exports keep their audio.
+trim-play = Play (Space)
+trim-pause = Pause (Space)
+trim-back = Back 5 seconds
+trim-forward = Forward 5 seconds
+trim-prev-frame = Previous frame (←)
+trim-next-frame = Next frame (→)
+trim-set-start = Set start at playhead (I)
+trim-set-end = Set end at playhead (O)
+trim-play-selection = Play selection (P)
+trim-mute = Mute (M)
+trim-zoom-in = Zoom in (+, Ctrl+scroll)
+trim-zoom-out = Zoom out (−)
+trim-fit = Fit timeline (0)
+trim-start = Start
+trim-end = End
+trim-duration = Duration
+trim-reset = Select all (R)
+trim-accurate = Accurate Trim
+trim-lossless = Lossless Trim
+trim-accurate-note = Exact cut points. The media is re-encoded, keeping the source codecs when an encoder is available.
+trim-lossless-note = No re-encoding. The start snaps to the previous keyframe and some formats may cut slightly off.
+trim-keyframe-note = No re-encoding. The output will start at { $time }, { $delta } s before your mark.
+trim-name-placeholder = File name (optional)
+trim-export = Export
+trim-notif-done = Trim finished
+trim-notif-failed = Trim failed
+media-from-computer = From computer…
+media-from-library = From library
+media-library-empty = No downloaded media
+trim-export-settings = Export Settings
+trim-method = Trim method
+trim-file-name = Output file name
+trim-destination = Destination folder

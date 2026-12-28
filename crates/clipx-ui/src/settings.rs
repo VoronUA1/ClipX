@@ -1045,6 +1045,27 @@ impl Screen {
                             |s, _, _| s.prefs.compressor.enabled = true,
                         ))
                         .child(Self::preference(
+                            "tools-trimmer-enabled",
+                            prefs.trimmer.enabled != defaults.trimmer.enabled,
+                            gpui_component::switch::Switch::new("switch-tools-trimmer")
+                                .checked(prefs.trimmer.enabled)
+                                .color(p.accent)
+                                .accessibility_label(crate::settings_registry::label(
+                                    "tools-trimmer-enabled",
+                                ))
+                                .tab_stop(true)
+                                .on_change(cx.listener(|s, v: &bool, w, cx| {
+                                    s.prefs.trimmer.enabled = *v;
+                                    if !*v && s.page == Page::Trimmer {
+                                        s.page(Page::Downloads, w, cx);
+                                    }
+                                    s.save(cx);
+                                })),
+                            p,
+                            cx,
+                            |s, _, _| s.prefs.trimmer.enabled = true,
+                        ))
+                        .child(Self::preference(
                             "tools-terminal-enabled",
                             prefs.terminal.show_in_sidebar != defaults.terminal.show_in_sidebar,
                             gpui_component::switch::Switch::new("switch-tools-terminal")

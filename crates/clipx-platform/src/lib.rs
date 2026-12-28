@@ -1,3 +1,4 @@
+pub mod audio;
 mod clipboard;
 pub mod storage;
 pub use clipboard::read_clipboard_text;
@@ -245,6 +246,11 @@ pub fn default_converted_dir() -> PathBuf {
 /// Resolves the default compressed media folder (`Documents/ClipX/Compressed`) without I/O.
 pub fn default_compressed_dir() -> PathBuf {
     default_downloads_dir().join("Compressed")
+}
+
+/// Resolves the default trimmed media folder (`Documents/ClipX/Trimmer`) without I/O.
+pub fn default_trimmed_dir() -> PathBuf {
+    default_downloads_dir().join("Trimmer")
 }
 
 pub fn directories() -> (PathBuf, PathBuf) {
@@ -616,6 +622,13 @@ pub fn notify_rich(payload: NativeNotification) {
 #[derive(Debug, Clone)]
 pub enum TrayEvent {
     Show,
+    ToggleWindow,
+    BatchDownload,
+    Converter,
+    Compressor,
+    Trimmer,
+    OpenDownloads,
+    CheckUpdates,
     SmartDownload,
     CustomDownload,
     SmartDownloadUrl(String),
@@ -623,9 +636,47 @@ pub enum TrayEvent {
     Settings,
     Quit,
 }
+/// One entry of the tray menu; labels are translation keys.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+enum TrayEntry {
+    Item(&'static str, TrayEvent),
+    Submenu(&'static str, Vec<TrayEntry>),
+    Separator,
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn tray_entries() -> Vec<TrayEntry> {
+    use TrayEntry::{Item, Separator, Submenu};
+    vec![
+        Item("tray-toggle", TrayEvent::ToggleWindow),
+        Separator,
+        Item("action-smart-download", TrayEvent::SmartDownload),
+        Item("action-custom-download", TrayEvent::CustomDownload),
+        Item("action-batch-download", TrayEvent::BatchDownload),
+        Separator,
+        Submenu(
+            "nav-section-tools",
+            vec![
+                Item("nav-converter", TrayEvent::Converter),
+                Item("nav-compressor", TrayEvent::Compressor),
+                Item("nav-trimmer", TrayEvent::Trimmer),
+            ],
+        ),
+        Separator,
+        Item("tray-open-downloads", TrayEvent::OpenDownloads),
+        Item("nav-settings", TrayEvent::Settings),
+        Item("menu-check-updates", TrayEvent::CheckUpdates),
+        Separator,
+        Item("tray-quit", TrayEvent::Quit),
+    ]
+}
+
 #[cfg(target_os = "linux")]
 pub async fn tray(tx: async_channel::Sender<TrayEvent>) {
-    use ksni::{TrayMethods, menu::StandardItem};
+    use ksni::{
+        TrayMethods,
+        menu::{StandardItem, SubMenu},
+    };
     struct Tray(async_channel::Sender<TrayEvent>);
     impl ksni::Tray for Tray {
         fn id(&self) -> String {
@@ -659,24 +710,29 @@ pub async fn tray(tx: async_channel::Sender<TrayEvent>) {
             let _ = self.0.try_send(TrayEvent::Show);
         }
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-            let item = |key: &str, ev: TrayEvent| -> ksni::MenuItem<Self> {
-                StandardItem {
-                    label: clipx_core::i18n::t(key),
-                    activate: Box::new(move |t: &mut Self| {
-                        let _ = t.0.try_send(ev.clone());
-                    }),
-                    ..Default::default()
-                }
-                .into()
-            };
-            vec![
-                item("tray-show", TrayEvent::Show),
-                item("action-smart-download", TrayEvent::SmartDownload),
-                item("action-custom-download", TrayEvent::CustomDownload),
-                item("nav-settings", TrayEvent::Settings),
-                ksni::MenuItem::Separator,
-                item("tray-quit", TrayEvent::Quit),
-            ]
+            fn build(entries: Vec<TrayEntry>) -> Vec<ksni::MenuItem<Tray>> {
+                entries
+                    .into_iter()
+                    .map(|entry| match entry {
+                        TrayEntry::Item(key, event) => StandardItem {
+                            label: clipx_core::i18n::t(key),
+                            activate: Box::new(move |t: &mut Tray| {
+                                let _ = t.0.try_send(event.clone());
+                            }),
+                            ..Default::default()
+                        }
+                        .into(),
+                        TrayEntry::Submenu(key, children) => SubMenu {
+                            label: clipx_core::i18n::t(key),
+                            submenu: build(children),
+                            ..Default::default()
+                        }
+                        .into(),
+                        TrayEntry::Separator => ksni::MenuItem::Separator,
+                    })
+                    .collect()
+            }
+            build(tray_entries())
         }
     }
     match Tray(tx).spawn().await {
@@ -695,21 +751,47 @@ pub async fn tray(tx: async_channel::Sender<TrayEvent>) {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-        DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, IDI_APPLICATION, IMAGE_ICON,
-        LR_DEFAULTCOLOR, LoadIconW, LoadImageW, MF_SEPARATOR, MF_STRING, MSG, RegisterClassW,
-        SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-        TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, WM_APP,
+        DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, HMENU, IDI_APPLICATION,
+        IMAGE_ICON, LR_DEFAULTCOLOR, LoadIconW, LoadImageW, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
+        RegisterClassW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, TPM_BOTTOMALIGN,
+        TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, WM_APP,
         WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
     };
 
     const TRAY_MSG: u32 = WM_APP + 1;
-    const CMD_SHOW: u32 = 1001;
-    const CMD_SMART: u32 = 1002;
-    const CMD_CUSTOM: u32 = 1003;
-    const CMD_SETTINGS: u32 = 1004;
-    const CMD_QUIT: u32 = 1005;
     static TRAY_TX: OnceLock<async_channel::Sender<TrayEvent>> = OnceLock::new();
     let _ = TRAY_TX.set(tx);
+
+    /// # Safety
+    /// `menu` must be a valid menu handle.
+    unsafe fn append(menu: HMENU, entries: Vec<TrayEntry>, events: &mut Vec<TrayEvent>) {
+        let to_wide = |key: &str| -> Vec<u16> {
+            format!("{}\0", clipx_core::i18n::t(key))
+                .encode_utf16()
+                .collect()
+        };
+        for entry in entries {
+            // SAFETY: the labels are NUL terminated and copied by AppendMenuW.
+            unsafe {
+                match entry {
+                    TrayEntry::Item(key, event) => {
+                        events.push(event);
+                        AppendMenuW(menu, MF_STRING, events.len(), to_wide(key).as_ptr());
+                    }
+                    TrayEntry::Submenu(key, children) => {
+                        let submenu = CreatePopupMenu();
+                        if !submenu.is_null() {
+                            append(submenu, children, events);
+                            AppendMenuW(menu, MF_POPUP, submenu as usize, to_wide(key).as_ptr());
+                        }
+                    }
+                    TrayEntry::Separator => {
+                        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+                    }
+                }
+            }
+        }
+    }
 
     unsafe extern "system" fn wnd_proc(
         hwnd: HWND,
@@ -729,22 +811,9 @@ pub async fn tray(tx: async_channel::Sender<TrayEvent>) {
                 unsafe {
                     let hmenu = CreatePopupMenu();
                     if !hmenu.is_null() {
-                        let to_wide = |key: &str| -> Vec<u16> {
-                            format!("{}\0", clipx_core::i18n::t(key))
-                                .encode_utf16()
-                                .collect()
-                        };
-                        let show_w = to_wide("tray-show");
-                        let smart_w = to_wide("action-smart-download");
-                        let custom_w = to_wide("action-custom-download");
-                        let settings_w = to_wide("nav-settings");
-                        let quit_w = to_wide("tray-quit");
-                        AppendMenuW(hmenu, MF_STRING, CMD_SHOW as usize, show_w.as_ptr());
-                        AppendMenuW(hmenu, MF_STRING, CMD_SMART as usize, smart_w.as_ptr());
-                        AppendMenuW(hmenu, MF_STRING, CMD_CUSTOM as usize, custom_w.as_ptr());
-                        AppendMenuW(hmenu, MF_STRING, CMD_SETTINGS as usize, settings_w.as_ptr());
-                        AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
-                        AppendMenuW(hmenu, MF_STRING, CMD_QUIT as usize, quit_w.as_ptr());
+                        // Command ids are positions in `events`, starting at 1.
+                        let mut events = Vec::new();
+                        append(hmenu, tray_entries(), &mut events);
                         let mut pt = POINT { x: 0, y: 0 };
                         GetCursorPos(&mut pt);
                         SetForegroundWindow(hwnd);
@@ -756,26 +825,14 @@ pub async fn tray(tx: async_channel::Sender<TrayEvent>) {
                             hwnd,
                             std::ptr::null(),
                         ) as u32;
+                        // Submenus are destroyed with their parent.
                         DestroyMenu(hmenu);
-                        if let Some(tx) = TRAY_TX.get() {
-                            match cmd {
-                                CMD_SHOW => {
-                                    let _ = tx.try_send(TrayEvent::Show);
-                                }
-                                CMD_SMART => {
-                                    let _ = tx.try_send(TrayEvent::SmartDownload);
-                                }
-                                CMD_CUSTOM => {
-                                    let _ = tx.try_send(TrayEvent::CustomDownload);
-                                }
-                                CMD_SETTINGS => {
-                                    let _ = tx.try_send(TrayEvent::Settings);
-                                }
-                                CMD_QUIT => {
-                                    let _ = tx.try_send(TrayEvent::Quit);
-                                }
-                                _ => {}
-                            }
+                        if let Some(tx) = TRAY_TX.get()
+                            && let Some(event) = (cmd as usize)
+                                .checked_sub(1)
+                                .and_then(|index| events.get(index))
+                        {
+                            let _ = tx.try_send(event.clone());
                         }
                     }
                 }

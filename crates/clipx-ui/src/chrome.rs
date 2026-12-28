@@ -45,6 +45,7 @@ struct Snapshot {
     status_bar: bool,
     converter: bool,
     compressor: bool,
+    trimmer: bool,
     terminal: bool,
     font_size: u32,
     p: Palette,
@@ -232,6 +233,7 @@ fn fill_menu(menu: PopupMenu, index: usize, s: &Snapshot) -> PopupMenu {
         3 => menu
             .item(page_entry(Page::Converter, "nav-converter", s.converter))
             .item(page_entry(Page::Compressor, "nav-compressor", s.compressor))
+            .item(page_entry(Page::Trimmer, "nav-trimmer", s.trimmer))
             .item(page_entry(Page::Terminal, "nav-terminal", s.terminal))
             .separator()
             .item(entry(s, "menu-diagnostics", "", true, |_, _, cx| {
@@ -270,6 +272,7 @@ impl Screen {
             status_bar: self.prefs.status_bar.show_bar,
             converter: self.prefs.converter.enabled,
             compressor: self.prefs.compressor.enabled,
+            trimmer: self.prefs.trimmer.enabled,
             terminal: self.prefs.terminal.show_in_sidebar,
             font_size: self.prefs.ui_font_size,
             p,

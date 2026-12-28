@@ -57,17 +57,17 @@ jobs:
       - name: Build AppImage
         run: |
           chmod +x packaging/linux/build-appimage.sh
-          ./packaging/linux/build-appimage.sh target/tools ClipX-26.4.2-linux-x86_64.AppImage
-          test -x dist/ClipX-26.4.2-linux-x86_64.AppImage
+          ./packaging/linux/build-appimage.sh target/tools ClipX-26.5-linux-x86_64.AppImage
+          test -x dist/ClipX-26.5-linux-x86_64.AppImage
       - name: Generate Linux CycloneDX SBOM
-        run: python3 scripts/generate-sbom.py linux dist/ClipX-26.4.2-linux-x86_64.AppImage target/ClipX.AppDir/usr/bin/bin dist/ClipX-26.4.2-linux-x86_64.cdx.json
+        run: python3 scripts/generate-sbom.py linux dist/ClipX-26.5-linux-x86_64.AppImage target/ClipX.AppDir/usr/bin/bin dist/ClipX-26.5-linux-x86_64.cdx.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-appimage
           if-no-files-found: error
           path: |
-            dist/ClipX-26.4.2-linux-x86_64.AppImage
-            dist/ClipX-26.4.2-linux-x86_64.cdx.json
+            dist/ClipX-26.5-linux-x86_64.AppImage
+            dist/ClipX-26.5-linux-x86_64.cdx.json
 
   build-windows:
     name: Build Windows Installer (x64)
@@ -117,18 +117,18 @@ jobs:
         shell: pwsh
         run: |
           iscc packaging/windows/clipx.iss
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path dist/ClipX-26.4.2-windows-x64-setup.exe)) {
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path dist/ClipX-26.5-windows-x64-setup.exe)) {
             throw "Installer build failed"
           }
       - name: Generate Windows CycloneDX SBOM
-        run: python scripts/generate-sbom.py windows dist/ClipX-26.4.2-windows-x64-setup.exe dist/win-stage/bin dist/ClipX-26.4.2-windows-x64.cdx.json
+        run: python scripts/generate-sbom.py windows dist/ClipX-26.5-windows-x64-setup.exe dist/win-stage/bin dist/ClipX-26.5-windows-x64.cdx.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-setup
           if-no-files-found: error
           path: |
-            dist/ClipX-26.4.2-windows-x64-setup.exe
-            dist/ClipX-26.4.2-windows-x64.cdx.json
+            dist/ClipX-26.5-windows-x64-setup.exe
+            dist/ClipX-26.5-windows-x64.cdx.json
 
   test-linux-appimage:
     name: Test Linux AppImage compatibility (Ubuntu 24.04)
@@ -155,10 +155,10 @@ jobs:
           path: dist
       - name: Run headless AppImage compatibility smoke test
         run: |
-          chmod +x dist/ClipX-26.4.2-linux-x86_64.AppImage scripts/smoke-appimage.sh
-          ./scripts/smoke-appimage.sh dist/ClipX-26.4.2-linux-x86_64.AppImage \
+          chmod +x dist/ClipX-26.5-linux-x86_64.AppImage scripts/smoke-appimage.sh
+          ./scripts/smoke-appimage.sh dist/ClipX-26.5-linux-x86_64.AppImage \
             --expected-glibc 2.39 \
-            --expected-version "ClipX v26.4.2" \
+            --expected-version "ClipX v26.5" \
             --allow-no-fuse
 
   checksums:
@@ -173,8 +173,8 @@ jobs:
       - name: Generate SHA256SUMS.txt
         working-directory: release-assets
         run: |
-          sha256sum ClipX-26.4.2-windows-x64-setup.exe ClipX-26.4.2-linux-x86_64.AppImage \
-            ClipX-26.4.2-windows-x64.cdx.json ClipX-26.4.2-linux-x86_64.cdx.json > SHA256SUMS.txt
+          sha256sum ClipX-26.5-windows-x64-setup.exe ClipX-26.5-linux-x86_64.AppImage \
+            ClipX-26.5-windows-x64.cdx.json ClipX-26.5-linux-x86_64.cdx.json > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -198,17 +198,17 @@ jobs:
       - name: Verify release checksums before attesting
         working-directory: release-assets
         run: |
-          sha256sum ClipX-26.4.2-windows-x64-setup.exe ClipX-26.4.2-linux-x86_64.AppImage \
-            ClipX-26.4.2-windows-x64.cdx.json ClipX-26.4.2-linux-x86_64.cdx.json | diff - SHA256SUMS.txt
+          sha256sum ClipX-26.5-windows-x64-setup.exe ClipX-26.5-linux-x86_64.AppImage \
+            ClipX-26.5-windows-x64.cdx.json ClipX-26.5-linux-x86_64.cdx.json | diff - SHA256SUMS.txt
           sha256sum --check --strict SHA256SUMS.txt
       - name: Generate build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
-            release-assets/ClipX-26.4.2-windows-x64-setup.exe
-            release-assets/ClipX-26.4.2-linux-x86_64.AppImage
-            release-assets/ClipX-26.4.2-windows-x64.cdx.json
-            release-assets/ClipX-26.4.2-linux-x86_64.cdx.json
+            release-assets/ClipX-26.5-windows-x64-setup.exe
+            release-assets/ClipX-26.5-linux-x86_64.AppImage
+            release-assets/ClipX-26.5-windows-x64.cdx.json
+            release-assets/ClipX-26.5-linux-x86_64.cdx.json
             release-assets/SHA256SUMS.txt
 
   publish:
@@ -242,38 +242,32 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           RELEASE_NOTES="$(cat <<'EOF'
-          **ClipX v26.4.2** is a stable release introducing unified Downloads & Completed management, Favorites, silent automatic updates with offline provenance verification, automatic clipboard paste, download keyboard shortcuts, improved media slots and playback controls, reorganized Settings, redesigned search and header actions, smooth theme cross-fade transitions, and official website upgrades.
+          **ClipX v26.5** adds the Trimmer, reworks the media tools and polishes navigation, typography and the system tray.
 
           ### What's New
-          - **Unified Downloads & Completed** — Combined active and completed downloads into a single **Downloads** view with refined status filtering and cleaner library navigation. Legacy `completed`, `video`, `audio`, `playlists`, and `other` route values migrate cleanly.
-          - **Favorites** — Added a dedicated **Favorites** library view where completed downloads can be starred or unstarred from the context menu to keep them organized in one place.
-          - **Silent Automatic Updates** — Upgraded the updater for safer silent background upgrades:
-            - **Linux AppImage:** detects the real `APPIMAGE` path, keeps a `.bak` backup until startup confirmation, performs same-volume atomic replacement with rollback on failure, and enforces single-instance locking.
-            - **Windows Inno Setup:** performs silent installation using `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS`, preserves previous directory/group/tasks/privileges, logs to `updates/inno-update.log`, and relaunches only when `/CLIPX_RELAUNCH=1`.
-            - **Security:** continues to enforce SHA-256 verification and offline GitHub Artifact Attestation (Sigstore) provenance checks before staging or applying updates. Development builds remain check-only.
-          - **Automatic Clipboard Paste** — Added an **Automatically paste links** preference (enabled by default for legacy configs) that automatically populates New Download from the clipboard when opening the dialog.
-          - **New Download Keyboard Shortcuts** — Added direct shortcuts in the New Download menu: `Ctrl+Shift+Z` (Smart Download), `Ctrl+Shift+X` (Custom Download), and `Ctrl+Shift+C` (Batch Download).
-          - **Improved Media Slots & Playback Controls** — Refined media slot presentation across views, added synchronous media launch feedback with spinner/error handling via `play_media_blocking`, and bundled updated filled play and star icons.
-          - **Reorganized Settings** — Grouped Tools settings into **General**, **Converter**, **Compressor**, and **Diagnostics** sub-sections, added sidebar visibility toggles for Compressor and Terminal, added a default Compressor output folder, unified hardware acceleration and max-concurrency controls across Converter and Compressor, and added an **Update indicator** toggle to the status bar layout.
-          - **Redesigned Search & Header Actions** — Replaced static search with an expandable pill search control that smoothly interpolates width without clipping or pushing adjacent controls on narrow panes.
-          - **Refined Theme Transitions** — Replaced circular mask reveals with a non-blocking 180 ms `ease_out_cubic` cross-window RGBA fade transition across palette tokens (instantaneous when Reduce Motion is enabled).
-          - **Website Improvements** — Upgraded the official website (`https://vegecederi.github.io/ClipX/`) with an interactive 3D preview card supporting click-to-cycle across 8 themes (`Light`, `Dark`, `Latte`, `Mocha`, `Nord`, `Tokyo Night`, `Gruvbox Light`, `Gruvbox Dark`), exact 3D homography cursor-origin Circular Reveal, hover tooltip (`Click to cycle through themes`), and refined Liquid Glass header optics (no drop shadow, no corner flares/glow, moderate blur).
-          - **Bug Fixes & Quality of Life Improvements** — Improved update status/cooldown handling (`MIN_AUTO_CHECK_COOLDOWN_SECS` and retry backoff), prevented noisy counter badges on Favorites, updated `en-US` and `pt-BR` localization parity, and updated `26.4.2` version references across the workspace, packaging, and CI workflows.
+          - **Trimmer** — cut video and audio with a real preview, filmstrip and waveform timeline, and accurate or lossless export.
+          - **Converter & Compressor** — two-pane layout, a shared **Open Media** menu (computer or library) and consistent empty states.
+          - **Navigation** — optional menu bar and horizontal layout.
+          - **Appearance** — interface font and size preferences, new logo, reworked Properties and global Settings search.
+          - **System Tray** — downloads, tools, the downloads folder, Settings and update checks from the tray menu.
+
+          ### Security
+          - Updated `zbus` to 5.19.1 and 6.9.0 (RUSTSEC-2026-0724), a D-Bus denial of service affecting Linux.
 
           ### Downloads & Integrity
           Official releases include SHA-256 checksums (`SHA256SUMS.txt`), CycloneDX SBOMs (`*.cdx.json`), SHA-256-verified bundled tools (`yt-dlp`, `FFmpeg`, `FFprobe`, `Deno`), and GitHub Artifact Attestations verified before publishing.
-          - **Windows (x64 Installer):** `ClipX-26.4.2-windows-x64-setup.exe`
-          - **Linux (x86_64 AppImage):** `ClipX-26.4.2-linux-x86_64.AppImage`
+          - **Windows (x64 Installer):** `ClipX-26.5-windows-x64-setup.exe`
+          - **Linux (x86_64 AppImage):** `ClipX-26.5-linux-x86_64.AppImage`
           - **Checksums:** `SHA256SUMS.txt`
-          - **SBOM:** `ClipX-26.4.2-windows-x64.cdx.json`, `ClipX-26.4.2-linux-x86_64.cdx.json`
+          - **SBOM:** `ClipX-26.5-windows-x64.cdx.json`, `ClipX-26.5-linux-x86_64.cdx.json`
           - **Provenance:** GitHub Artifact Attestations (see `docs/security/release-security.md`)
           EOF
           )"
           gh release create "${GITHUB_REF_NAME}" --verify-tag --repo "$GITHUB_REPOSITORY" \
-            release-assets/ClipX-26.4.2-windows-x64-setup.exe \
-            release-assets/ClipX-26.4.2-linux-x86_64.AppImage \
-            release-assets/ClipX-26.4.2-windows-x64.cdx.json \
-            release-assets/ClipX-26.4.2-linux-x86_64.cdx.json \
+            release-assets/ClipX-26.5-windows-x64-setup.exe \
+            release-assets/ClipX-26.5-linux-x86_64.AppImage \
+            release-assets/ClipX-26.5-windows-x64.cdx.json \
+            release-assets/ClipX-26.5-linux-x86_64.cdx.json \
             release-assets/SHA256SUMS.txt \
-            --title "ClipX v26.4.2" \
+            --title "ClipX v26.5" \
             --notes "$RELEASE_NOTES"

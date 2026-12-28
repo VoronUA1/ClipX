@@ -7,6 +7,7 @@ mod converter;
 mod design;
 mod download_window;
 mod library;
+mod media_picker;
 mod media_slot;
 mod motion;
 mod panel;
@@ -18,6 +19,7 @@ mod storage_settings;
 mod terminal;
 mod theme_transition;
 mod tool_layout;
+mod trimmer;
 mod updater_ui;
 mod widgets;
 use clipx_compressor::{CompressorClient, CompressorRequest};
@@ -89,6 +91,8 @@ struct AppController {
     tx: async_channel::Sender<Request>,
     converter_tx: async_channel::Sender<ConverterRequest>,
     compressor_tx: async_channel::Sender<CompressorRequest>,
+    /// Created on first use and kept while the app runs, so exports outlive the window.
+    trimmer: Option<Entity<trimmer::TrimmerView>>,
     updater: UpdaterClient,
     update_state: UpdateState,
     last_update_meta: Option<ReleaseMetadata>,
@@ -113,6 +117,8 @@ struct AppController {
     pending_quit_confirm: bool,
     pending_tray_download: Option<InspectMode>,
     pending_url_download: Option<(InspectMode, String)>,
+    /// Tool page to open once the window the tray asked for exists.
+    pending_page: Option<Page>,
     dest_status_cache: HashMap<PathBuf, clipx_platform::storage::DestinationPathStatus>,
     dest_status_pending: HashSet<PathBuf>,
 }
@@ -204,14 +210,79 @@ fn open_quit_dialog(handle: WindowHandle<Root>, cx: &mut App) {
 fn close(w: &mut Window, cx: &mut App) {
     let minimize = cx.global::<AppController>().prefs.minimize;
     if minimize {
-        let controller = cx.global_mut::<AppController>();
-        controller.window = None;
-        controller.screen = None;
-        controller.opening = false;
-        w.remove_window();
+        hide_window(w, cx);
     } else {
         request_quit(cx);
     }
+}
+
+/// Removes the main window while the app keeps running in the tray.
+fn hide_window(w: &mut Window, cx: &mut App) {
+    if let Some(trimmer) = cx.global::<AppController>().trimmer.clone() {
+        trimmer.update(cx, |t, cx| t.suspend(cx));
+    }
+    let controller = cx.global_mut::<AppController>();
+    controller.window = None;
+    controller.screen = None;
+    controller.opening = false;
+    w.remove_window();
+}
+
+/// Hides a window that is on screen; otherwise brings it back.
+fn toggle_window(cx: &mut App) {
+    if let Some(handle) = cx.global::<AppController>().window
+        && handle
+            .update(cx, |_, w, cx| {
+                let visible = w.is_visible();
+                if visible {
+                    hide_window(w, cx);
+                }
+                visible
+            })
+            .unwrap_or(false)
+    {
+        return;
+    }
+    show_or_open_window(cx);
+}
+
+fn show_tool_page(page: Page, cx: &mut App) {
+    let existing = {
+        let c = cx.global::<AppController>();
+        (c.window, c.screen.clone())
+    };
+    if let (Some(handle), Some(screen)) = existing
+        && handle
+            .update(cx, |_, w, cx| {
+                #[cfg(not(target_os = "linux"))]
+                cx.activate(true);
+                w.activate_window();
+                let _ = screen.update(cx, |s, cx| s.page(page, w, cx));
+            })
+            .is_ok()
+    {
+        return;
+    }
+    cx.global_mut::<AppController>().pending_page = Some(page);
+    show_or_open_window(cx);
+}
+
+fn open_downloads_folder(cx: &mut App) {
+    let folder = cx.global::<AppController>().prefs.folder.clone();
+    let folder = if folder.as_os_str().is_empty() {
+        clipx_platform::default_downloads_dir()
+    } else {
+        folder
+    };
+    cx.background_executor()
+        .spawn(async move {
+            // It is only created by the first download.
+            if let Err(error) = std::fs::create_dir_all(&folder) {
+                tracing::warn!(%error, "Could not create the downloads folder");
+            }
+            clipx_platform::open(folder);
+        })
+        .detach();
 }
 
 pub(crate) fn request_quit(cx: &mut App) {
@@ -295,9 +366,15 @@ fn show_or_open_window(cx: &mut App) {
                     let confirm_quit = std::mem::take(&mut controller.pending_quit_confirm);
                     let pending_dl = controller.pending_tray_download.take();
                     let pending_url = controller.pending_url_download.take();
+                    let pending_page = controller.pending_page.take();
                     let screen_weak = controller.screen.clone();
                     #[cfg(not(target_os = "linux"))]
                     cx.activate(true);
+                    if let (Some(page), Some(screen)) = (pending_page, screen_weak.clone()) {
+                        let _ = handle.update(cx, |_, w, cx| {
+                            let _ = screen.update(cx, |s, cx| s.page(page, w, cx));
+                        });
+                    }
                     if confirm_quit {
                         open_quit_dialog(handle, cx);
                     } else if let (Some((mode, url)), Some(_screen)) =
@@ -322,6 +399,7 @@ fn show_or_open_window(cx: &mut App) {
                     controller.pending_quit_confirm = false;
                     controller.pending_tray_download = None;
                     controller.pending_url_download = None;
+                    controller.pending_page = None;
                     eprintln!("Could not open ClipX window: {e:#}");
                 }
             }
@@ -646,6 +724,20 @@ fn dispatch_app_event(event: Event, cx: &mut App) {
         Event::Tray(TrayEvent::Show) => {
             show_or_open_window(cx);
         }
+        Event::Tray(TrayEvent::ToggleWindow) => toggle_window(cx),
+        Event::Tray(TrayEvent::BatchDownload) => {
+            download_window::open_unified_window(
+                download_window::DownloadMode::Batch,
+                None,
+                true,
+                cx,
+            );
+        }
+        Event::Tray(TrayEvent::Converter) => show_tool_page(Page::Converter, cx),
+        Event::Tray(TrayEvent::Compressor) => show_tool_page(Page::Compressor, cx),
+        Event::Tray(TrayEvent::Trimmer) => show_tool_page(Page::Trimmer, cx),
+        Event::Tray(TrayEvent::OpenDownloads) => open_downloads_folder(cx),
+        Event::Tray(TrayEvent::CheckUpdates) => updater_ui::check_for_updates_manually(cx),
         Event::Tray(TrayEvent::SmartDownload) => {
             dispatch_tray_download(InspectMode::Smart, cx);
         }
@@ -1067,6 +1159,7 @@ pub fn run(
                 tx: client.tx,
                 converter_tx: converter.tx,
                 compressor_tx: compressor.tx,
+                trimmer: None,
                 updater,
                 update_state: UpdateState::Idle,
                 last_update_meta: None,
@@ -1091,6 +1184,7 @@ pub fn run(
                 pending_quit_confirm: false,
                 pending_tray_download: None,
                 pending_url_download: None,
+                pending_page: None,
                 dest_status_cache: HashMap::new(),
                 dest_status_pending: HashSet::new(),
             });
@@ -1134,21 +1228,28 @@ pub(crate) enum Page {
     History,
     Converter,
     Compressor,
+    Trimmer,
     Terminal,
     Settings,
 }
 impl Page {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Downloads,
         Self::Favorites,
         Self::History,
         Self::Converter,
         Self::Compressor,
+        Self::Trimmer,
         Self::Terminal,
         Self::Settings,
     ];
     pub const LIBRARY: [Self; 3] = [Self::Downloads, Self::Favorites, Self::History];
-    pub const TOOLS: [Self; 3] = [Self::Converter, Self::Compressor, Self::Terminal];
+    pub const TOOLS: [Self; 4] = [
+        Self::Converter,
+        Self::Compressor,
+        Self::Trimmer,
+        Self::Terminal,
+    ];
     /// Resolves any stored page identifier safely, falling back to `Downloads`
     /// for removed pages (`completed`, `video`, `audio`, `playlists`, `other`) or unknown values.
     #[allow(dead_code)]
@@ -1158,6 +1259,7 @@ impl Page {
             "history" => Self::History,
             "converter" => Self::Converter,
             "compressor" => Self::Compressor,
+            "trimmer" => Self::Trimmer,
             "terminal" => Self::Terminal,
             "settings" => Self::Settings,
             _ => Self::Downloads,
@@ -1170,17 +1272,21 @@ impl Page {
             Self::History => i18n::t("nav-history"),
             Self::Converter => i18n::t("nav-converter"),
             Self::Compressor => i18n::t("nav-compressor"),
+            Self::Trimmer => i18n::t("nav-trimmer"),
             Self::Terminal => i18n::t("nav-terminal"),
             Self::Settings => i18n::t("nav-settings"),
         }
     }
     pub fn search_placeholder_key(self) -> &'static str {
         match self {
-            Self::Downloads | Self::Settings => "search-downloads",
+            // The media tools have no search field.
+            Self::Downloads
+            | Self::Settings
+            | Self::Converter
+            | Self::Compressor
+            | Self::Trimmer => "search-downloads",
             Self::Favorites => "search-favorites",
             Self::History => "search-history",
-            Self::Converter => "search-converter",
-            Self::Compressor => "search-compressor",
             Self::Terminal => "search-terminal",
         }
     }
@@ -1194,6 +1300,7 @@ impl Page {
             Self::History => "rotate-ccw-clock",
             Self::Converter => "arrow-left-right",
             Self::Compressor => "minimize-2",
+            Self::Trimmer => "scissors",
             Self::Terminal => "terminal",
             Self::Settings => "settings",
         }
@@ -1203,12 +1310,13 @@ impl Page {
     }
     #[allow(dead_code)]
     pub fn next_visible(self, _terminal_enabled: bool) -> Self {
-        self.next_visible_tools(false, true, true)
+        self.next_visible_tools(false, true, false, true)
     }
     pub fn next_visible_tools(
         self,
         converter_enabled: bool,
         compressor_enabled: bool,
+        trimmer_enabled: bool,
         terminal_enabled: bool,
     ) -> Self {
         let mut idx = self.index();
@@ -1217,6 +1325,7 @@ impl Page {
             let p = Self::ALL[idx];
             if (p == Self::Converter && !converter_enabled)
                 || (p == Self::Compressor && !compressor_enabled)
+                || (p == Self::Trimmer && !trimmer_enabled)
                 || (p == Self::Terminal && !terminal_enabled)
             {
                 continue;
@@ -1227,12 +1336,13 @@ impl Page {
     }
     #[allow(dead_code)]
     pub fn prev_visible(self, _terminal_enabled: bool) -> Self {
-        self.prev_visible_tools(false, true, true)
+        self.prev_visible_tools(false, true, false, true)
     }
     pub fn prev_visible_tools(
         self,
         converter_enabled: bool,
         compressor_enabled: bool,
+        trimmer_enabled: bool,
         terminal_enabled: bool,
     ) -> Self {
         let mut idx = self.index();
@@ -1241,6 +1351,7 @@ impl Page {
             let p = Self::ALL[idx];
             if (p == Self::Converter && !converter_enabled)
                 || (p == Self::Compressor && !compressor_enabled)
+                || (p == Self::Trimmer && !trimmer_enabled)
                 || (p == Self::Terminal && !terminal_enabled)
             {
                 continue;
@@ -1422,7 +1533,7 @@ fn count_badge_for_jobs(jobs: &[Job], seen_history: &HashSet<i64>, page: Page) -
                     && !seen_history.contains(&j.id)
             })
             .count(),
-        Page::Converter | Page::Compressor | Page::Terminal | Page::Settings => 0,
+        Page::Converter | Page::Compressor | Page::Trimmer | Page::Terminal | Page::Settings => 0,
     }
 }
 
@@ -1985,6 +2096,7 @@ impl Screen {
             .filter(|&pg| match pg {
                 Page::Converter => self.prefs.converter.enabled,
                 Page::Compressor => self.prefs.compressor.enabled,
+                Page::Trimmer => self.prefs.trimmer.enabled,
                 Page::Terminal => self.prefs.terminal.show_in_sidebar,
                 _ => true,
             })
@@ -2618,6 +2730,16 @@ impl Screen {
                 settings_window::open_settings_window(cx);
             }
             Event::Tray(TrayEvent::Quit) => request_quit(cx),
+            // Window-level actions: `dispatch_app_event` runs them outside any view.
+            Event::Tray(
+                TrayEvent::ToggleWindow
+                | TrayEvent::BatchDownload
+                | TrayEvent::Converter
+                | TrayEvent::Compressor
+                | TrayEvent::Trimmer
+                | TrayEvent::OpenDownloads
+                | TrayEvent::CheckUpdates,
+            ) => {}
         }
         cx.notify()
     }
@@ -2718,6 +2840,11 @@ impl Screen {
             settings_window::open_settings_window(cx);
             return;
         }
+        if p != Page::Trimmer
+            && let Some(trimmer) = cx.global::<AppController>().trimmer.clone()
+        {
+            trimmer.update(cx, |t, cx| t.suspend(cx));
+        }
         self.page = p;
         self.selected.clear();
         self.selection_anchor = None;
@@ -2727,8 +2854,38 @@ impl Screen {
         self.editing = None;
         self.sync_placeholders(w, cx);
         self.mark_seen(cx);
-        w.focus(&self.focus, cx);
+        if p == Page::Trimmer {
+            let trimmer = self.trimmer_view(w, cx);
+            trimmer.update(cx, |t, cx| t.focus_player(w, cx));
+        } else {
+            w.focus(&self.focus, cx);
+        }
         cx.notify()
+    }
+    fn trimmer_view(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<trimmer::TrimmerView> {
+        let existing = cx.global::<AppController>().trimmer.clone();
+        let view = existing.unwrap_or_else(|| {
+            let view = cx.new(|cx| trimmer::TrimmerView::new(w, cx));
+            cx.global_mut::<AppController>().trimmer = Some(view.clone());
+            view
+        });
+        view.update(cx, |t, cx| t.attach_window(w, cx));
+        view
+    }
+    /// "Trim media" actions: shows the Trimmer with `path` loaded.
+    pub(crate) fn open_in_trimmer(
+        &mut self,
+        path: PathBuf,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.page(Page::Trimmer, w, cx);
+        self.trimmer_view(w, cx)
+            .update(cx, |t, cx| t.open(path, cx));
     }
     fn new_download(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         match self.prefs.new_download_behavior {
@@ -2752,6 +2909,12 @@ impl Screen {
         }
     }
     fn search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if matches!(
+            self.page,
+            Page::Converter | Page::Compressor | Page::Trimmer
+        ) {
+            return;
+        }
         if self.page == Page::Settings {
             self.page = Page::Downloads
         }
@@ -3365,7 +3528,6 @@ impl Screen {
         let body = div()
             .w_full()
             .flex_shrink_0()
-            .overflow_hidden()
             .relative()
             .child(col().gap(px(3.)).children(items))
             .when(!expanded, |d| {
@@ -3376,7 +3538,16 @@ impl Screen {
                 section_spring(if expanded { 1. } else { 0. }, reduce),
                 move |d, t| {
                     let t = t.clamp(0., 1.);
-                    d.h(px(full_height * t)).opacity(t).mt(px(-5. * (1. - t)))
+                    // At rest the items take their natural height, so no rounding of
+                    // the computed one can cut the last row's border or corners.
+                    if t >= 0.999 {
+                        d
+                    } else {
+                        d.overflow_hidden()
+                            .h(px(full_height * t))
+                            .opacity(t)
+                            .mt(px(-5. * (1. - t)))
+                    }
                 },
             );
 
@@ -3472,11 +3643,15 @@ impl Screen {
         let current_page = self.page;
         let is_listing_page = !matches!(
             current_page,
-            Page::Settings | Page::Terminal | Page::Converter | Page::Compressor
+            Page::Settings | Page::Terminal | Page::Converter | Page::Compressor | Page::Trimmer
         );
         let header_leading: Option<AnyElement> = None;
         let mut header_actions: Vec<AnyElement> = Vec::new();
-        if self.page != Page::Settings {
+        // The media tools have nothing to search.
+        if !matches!(
+            self.page,
+            Page::Settings | Page::Converter | Page::Compressor | Page::Trimmer
+        ) {
             let reduce = self.prefs.reduce || cx.reduce_motion();
             let anim_reduce = reduce || !self.search_ever_opened;
             let is_searching = self.searching;
@@ -4226,6 +4401,11 @@ impl Screen {
         if self.page == Page::Compressor {
             return wrap_page(area.child(self.compressor_view(main_w, p, cx)));
         }
+        if self.page == Page::Trimmer
+            && let Some(trimmer) = cx.global::<AppController>().trimmer.clone()
+        {
+            return wrap_page(area.child(div().flex_1().min_h_0().w_full().child(trimmer)));
+        }
         if self.page == Page::Terminal {
             return wrap_page(area.child(self.terminal_view(p, cx)));
         }
@@ -4618,6 +4798,7 @@ impl Render for Screen {
                         let next = s.page.next_visible_tools(
                             s.prefs.converter.enabled,
                             s.prefs.compressor.enabled,
+                            s.prefs.trimmer.enabled,
                             s.prefs.terminal.show_in_sidebar,
                         );
                         s.page(next, w, cx)
@@ -4626,6 +4807,7 @@ impl Render for Screen {
                         let prev = s.page.prev_visible_tools(
                             s.prefs.converter.enabled,
                             s.prefs.compressor.enabled,
+                            s.prefs.trimmer.enabled,
                             s.prefs.terminal.show_in_sidebar,
                         );
                         s.page(prev, w, cx)
@@ -4844,35 +5026,43 @@ mod tests {
         assert_eq!(Page::Terminal.next_visible(false), Page::Settings);
         assert_eq!(Page::History.next_visible(true), Page::Compressor);
         assert_eq!(
-            Page::History.next_visible_tools(true, true, true),
+            Page::History.next_visible_tools(true, true, false, true),
             Page::Converter
         );
         assert_eq!(
-            Page::Converter.next_visible_tools(true, true, true),
+            Page::Converter.next_visible_tools(true, true, false, true),
             Page::Compressor
         );
         assert_eq!(
-            Page::Compressor.next_visible_tools(true, true, true),
+            Page::Compressor.next_visible_tools(true, true, false, true),
             Page::Terminal
         );
         assert_eq!(
-            Page::Converter.next_visible_tools(true, true, false),
+            Page::Converter.next_visible_tools(true, true, false, false),
             Page::Compressor
         );
         assert_eq!(
-            Page::Compressor.next_visible_tools(true, true, false),
+            Page::Compressor.next_visible_tools(true, true, false, false),
             Page::Settings
         );
         assert_eq!(
-            Page::History.next_visible_tools(false, false, true),
+            Page::History.next_visible_tools(false, false, false, true),
             Page::Terminal
         );
         assert_eq!(
-            Page::History.next_visible_tools(false, false, false),
+            Page::History.next_visible_tools(false, false, false, false),
             Page::Settings
         );
         assert_eq!(
-            Page::Settings.prev_visible_tools(false, true, false),
+            Page::Compressor.next_visible_tools(true, true, true, true),
+            Page::Trimmer
+        );
+        assert_eq!(
+            Page::Trimmer.next_visible_tools(true, true, true, true),
+            Page::Terminal
+        );
+        assert_eq!(
+            Page::Settings.prev_visible_tools(false, true, false, false),
             Page::Compressor
         );
     }
@@ -4896,19 +5086,12 @@ mod tests {
         assert_eq!(Page::Favorites.search_placeholder(), "Search favorites");
         assert_eq!(Page::History.search_placeholder(), "Search history");
         assert_eq!(Page::Terminal.search_placeholder(), "Search terminal");
-        assert_eq!(Page::Converter.search_placeholder(), "Search conversions");
-        assert_eq!(Page::Compressor.search_placeholder(), "Search compressions");
 
         i18n::set_locale(i18n::Locale::PtBr);
         assert_eq!(Page::Downloads.search_placeholder(), "Pesquisar downloads");
         assert_eq!(Page::Favorites.search_placeholder(), "Pesquisar favoritos");
         assert_eq!(Page::History.search_placeholder(), "Pesquisar no histórico");
         assert_eq!(Page::Terminal.search_placeholder(), "Pesquisar no terminal");
-        assert_eq!(Page::Converter.search_placeholder(), "Pesquisar conversões");
-        assert_eq!(
-            Page::Compressor.search_placeholder(),
-            "Pesquisar compressões"
-        );
     }
 
     #[::core::prelude::v1::test]

@@ -65,7 +65,7 @@ dependencies = [
  "futures-lite",
  "futures-util",
  "serde",
- "zbus 5.19.0",
+ "zbus 5.19.1",
 ]
 
 [[package]]
@@ -337,7 +337,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
- "zbus 5.19.0",
+ "zbus 5.19.1",
 ]
 
 [[package]]
@@ -356,7 +356,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
- "zbus 6.8.0",
+ "zbus 6.9.0",
 ]
 
 [[package]]
@@ -537,7 +537,7 @@ dependencies = [
  "enumflags2",
  "serde",
  "static_assertions",
- "zbus 5.19.0",
+ "zbus 5.19.1",
  "zbus-lockstep",
  "zbus-lockstep-macros",
  "zbus_names",
@@ -552,7 +552,7 @@ checksum = "2230e48787ed3eb4088996eab66a32ca20c0b67bbd4fd6cdfe79f04f1f04c9fc"
 dependencies = [
  "atspi-common",
  "serde",
- "zbus 5.19.0",
+ "zbus 5.19.1",
 ]
 
 [[package]]
@@ -1041,7 +1041,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-app"
-version = "26.4.2"
+version = "26.5.0"
 dependencies = [
  "clipx-compressor",
  "clipx-converter",
@@ -1058,7 +1058,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-compressor"
-version = "26.4.2"
+version = "26.5.0"
 dependencies = [
  "async-channel",
  "clipx-core",
@@ -1070,7 +1070,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-converter"
-version = "26.4.2"
+version = "26.5.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1083,7 +1083,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-core"
-version = "26.4.2"
+version = "26.5.0"
 dependencies = [
  "fluent-bundle",
  "serde",
@@ -1093,7 +1093,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-downloader"
-version = "26.4.2"
+version = "26.5.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1114,7 +1114,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-media"
-version = "26.4.2"
+version = "26.5.0"
 dependencies = [
  "anyhow",
  "clipx-core",
@@ -1126,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-native-host"
-version = "26.4.2"
+version = "26.5.0"
 dependencies = [
  "clipx-core",
  "clipx-platform",
@@ -1136,7 +1136,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-platform"
-version = "26.4.2"
+version = "26.5.0"
 dependencies = [
  "arboard",
  "async-channel",
@@ -1144,6 +1144,7 @@ dependencies = [
  "dirs",
  "ksni",
  "libc",
+ "libloading",
  "notify-rust",
  "open",
  "rustix",
@@ -1156,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-storage"
-version = "26.4.2"
+version = "26.5.0"
 dependencies = [
  "anyhow",
  "clipx-core",
@@ -1166,8 +1167,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "clipx-trimmer"
+version = "26.5.0"
+dependencies = [
+ "async-channel",
+ "clipx-core",
+ "clipx-media",
+ "clipx-platform",
+ "tokio",
+]
+
+[[package]]
 name = "clipx-ui"
-version = "26.4.2"
+version = "26.5.0"
 dependencies = [
  "anyhow",
  "ashpd 0.14.3",
@@ -1179,6 +1191,7 @@ dependencies = [
  "clipx-media",
  "clipx-platform",
  "clipx-storage",
+ "clipx-trimmer",
  "clipx-updater",
  "futures-lite",
  "gpui",
@@ -1194,7 +1207,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-updater"
-version = "26.4.2"
+version = "26.5.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4145,7 +4158,7 @@ dependencies = [
  "pastey 0.2.3",
  "serde",
  "tokio",
- "zbus 5.19.0",
+ "zbus 5.19.1",
 ]
 
 [[package]]
@@ -4658,7 +4671,7 @@ dependencies = [
  "mac-notification-sys",
  "serde",
  "tauri-winrt-notification",
- "zbus 6.8.0",
+ "zbus 6.9.0",
 ]
 
 [[package]]
@@ -5201,7 +5214,7 @@ dependencies = [
  "serde_bytes",
  "sha2",
  "subtle",
- "zbus 6.8.0",
+ "zbus 6.9.0",
  "zeroize",
  "zgvariant",
 ]
@@ -9224,9 +9237,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.0"
+version = "5.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
+checksum = "2da099b19fd41254aef284ef9072100ec53f8f456bad64bd819155c333253b0b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -9253,16 +9266,16 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winnow 1.0.5",
- "zbus_macros 5.19.0",
+ "zbus_macros 5.19.1",
  "zbus_names",
  "zvariant",
 ]
 
 [[package]]
 name = "zbus"
-version = "6.8.0"
+version = "6.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9aefdaeb64fd23280fd64bb0a13426ee68489806517c05b2702156b0c7199882"
+checksum = "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -9279,7 +9292,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.101.0",
  "winnow 1.0.5",
- "zbus_macros 6.8.0",
+ "zbus_macros 6.9.0",
  "zbus_utils",
  "zcheapstr",
  "zocket",
@@ -9313,9 +9326,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.0"
+version = "5.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+checksum = "6dc816465340e04d4ee24d162b2884cc783a034fa2ab235a7542a6cc6250abdb"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -9328,9 +9341,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "6.8.0"
+version = "6.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1dfa059ddc1df07102fa4990cce0fa04b784ed11da0633e4ef77b0fdf088b9e8"
+checksum = "20a1d9475002d1c9c4384c132dc115c530a26780472885d271202e1c7366e375"
 dependencies = [
  "proc-macro2",
  "quote",
