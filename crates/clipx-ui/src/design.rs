@@ -112,6 +112,7 @@ pub fn set_active_fonts(primary: &str, secondary: &str, cx: &mut App) {
 }
 
 pub fn load_fonts(cx: &App) {
+    use clipx_platform::diagnostics::note;
     let fonts: Vec<Cow<'static, [u8]>> = vec![
         Cow::Borrowed(include_bytes!(
             "../../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"
@@ -190,18 +191,23 @@ pub fn load_fonts(cx: &App) {
             "../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Bold.ttf"
         )),
     ];
-    cx.text_system()
-        .add_fonts(fonts)
-        .expect("Load bundled fonts");
+    // One file at a time: a platform that rejects one must not lose all the others.
+    for (index, data) in fonts.into_iter().enumerate() {
+        if let Err(err) = cx.text_system().add_fonts(vec![data]) {
+            note(&format!("bundled font file #{index} was rejected: {err:#}"));
+        }
+    }
+    // A family that does not resolve falls back to another font in GPUI, so it is
+    // reported instead of stopping the application.
     for &family in clipx_core::AVAILABLE_FONTS {
         let id = cx.text_system().resolve_font(&font(family));
-        assert!(
-            cx.text_system()
-                .get_font_for_id(id)
-                .is_some_and(|f| f.family.as_ref() == family),
-            "Bundled font could not be resolved: {family}"
-        );
-        tracing::debug!("ClipX font resolved: {family}");
+        match cx.text_system().get_font_for_id(id) {
+            Some(found) if found.family.as_ref() == family => {}
+            found => note(&format!(
+                "bundled font family {family:?} could not be resolved; using {:?}",
+                found.map(|f| f.family)
+            )),
+        }
     }
 }
 pub fn spring(target: f32, reduce: bool) -> SpringAnimation<f32> {

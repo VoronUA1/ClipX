@@ -362,6 +362,7 @@ fn show_or_open_window(cx: &mut App) {
             controller.opening = false;
             match result {
                 Ok(handle) => {
+                    clipx_platform::diagnostics::set_stage("running (main window open)");
                     controller.window = Some(handle);
                     let confirm_quit = std::mem::take(&mut controller.pending_quit_confirm);
                     let pending_dl = controller.pending_tray_download.take();
@@ -400,7 +401,9 @@ fn show_or_open_window(cx: &mut App) {
                     controller.pending_tray_download = None;
                     controller.pending_url_download = None;
                     controller.pending_page = None;
-                    eprintln!("Could not open ClipX window: {e:#}");
+                    clipx_platform::diagnostics::note(&format!(
+                        "could not open the main window: {e:#}"
+                    ));
                 }
             }
         });
@@ -1087,7 +1090,10 @@ pub fn run(
         .with_assets(Assets)
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
+            use clipx_platform::diagnostics::set_stage;
+            set_stage("bundled fonts");
             load_fonts(cx);
+            set_stage("UI components and theme");
             // Seed bundled UI/mono fonts before gpui_component::init so its default
             // mono_font probe never requests missing "DejaVu Sans Mono" or its
             // sentinel "gpui-kit-font-that-is-not-installed" family.
@@ -1188,6 +1194,7 @@ pub fn run(
                 dest_status_cache: HashMap::new(),
                 dest_status_pending: HashSet::new(),
             });
+            set_stage("main window creation");
             show_or_open_window(cx);
             cx.spawn(async move |cx| {
                 while let Ok(event) = rx.recv().await {

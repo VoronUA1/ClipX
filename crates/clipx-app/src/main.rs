@@ -49,6 +49,17 @@ fn write_stdout_line(text: &str) -> io::Result<()> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // First, so that a panic anywhere during startup leaves a record on disk.
+    clipx_platform::diagnostics::install_panic_hook(clipx_core::APP_VERSION_SEMVER);
+    let result = run();
+    if let Err(ref err) = result {
+        clipx_platform::diagnostics::note(&format!("exiting with an error: {err}"));
+    }
+    result
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    use clipx_platform::diagnostics::{note, set_stage};
     // Handle headless CLI flags before any platform, graphics, runtime, IPC, DB, or service init.
     match parse_cli_args(std::env::args().skip(1)) {
         CliAction::Version => {
@@ -61,6 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         CliAction::Run => {}
     }
+    set_stage("platform init");
     clipx_platform::init_platform();
     tracing_subscriber::fmt::init();
     if let Ok(wait_ms) = std::env::var("CLIPX_AFTER_UPDATE") {
@@ -75,6 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let install_mode = InstallMode::detect();
     let updates_dir = update_temp_dir().unwrap_or_else(|_| data_dir.join("updates"));
 
+    set_stage("pending update inspection");
     // Inspect any pending update before touching SQLite or opening the UI.
     let mut pending_to_confirm = None;
     let mut startup_notice: Option<StartupUpdateNotice> = None;
@@ -118,13 +131,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         StartupUpdateOutcome::None => {}
     }
 
+    set_stage("runtime, storage, single instance and tray");
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?;
     let session = match clipx_downloader::start(&rt) {
         Ok(Some(s)) => s,
-        Ok(None) => return Ok(()),
+        Ok(None) => {
+            note("another instance is already running; exiting");
+            return Ok(());
+        }
         Err(err) => {
             if let Some(ref record) = pending_to_confirm {
                 let outcome = rollback_pending_update_in(
@@ -149,6 +166,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         confirm_pending_update_in(&updates_dir, record);
     }
 
+    set_stage("media engines and updater");
     let tx = session.client.tx.clone();
     let converter = clipx_converter::start(&rt, session.client.settings.clone(), data_dir.clone());
     let conv_tx = converter.tx.clone();
@@ -169,6 +187,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
     );
     let updater_exit = updater.clone();
+    set_stage("user interface launch");
     clipx_ui::run(
         session.client,
         converter,
@@ -177,6 +196,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tool_watch_tx,
         tool_watch_rx,
     );
+    set_stage("shutdown");
     updater_exit.quit();
     let _ = cmp_tx.try_send(clipx_compressor::CompressorRequest::Quit);
     let _ = conv_tx.try_send(clipx_converter::ConverterRequest::Quit);

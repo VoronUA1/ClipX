@@ -1,5 +1,6 @@
 pub mod audio;
 mod clipboard;
+pub mod diagnostics;
 pub mod storage;
 pub use clipboard::read_clipboard_text;
 use std::{
