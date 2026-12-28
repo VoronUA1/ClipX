@@ -11,6 +11,17 @@ fn main() {
             println!("cargo:warning=Failed to embed Windows icon resource: {e}");
         }
     }
+    // Windows reserves 1 MB for the main thread, which builds the whole UI, against the
+    // usual 8 MB on Linux. Match Linux; this is address space, not committed memory.
+    let env = |name| std::env::var(name).unwrap_or_default();
+    if env("CARGO_CFG_TARGET_OS") == "windows" {
+        let flag = if env("CARGO_CFG_TARGET_ENV") == "msvc" {
+            "/STACK:8388608"
+        } else {
+            "-Wl,--stack,8388608"
+        };
+        println!("cargo:rustc-link-arg-bins={flag}");
+    }
     println!("cargo:rerun-if-changed=../../packaging/windows/clipx.ico");
     println!("cargo:rerun-if-changed=../../packaging/windows/tray.ico");
 }

@@ -2,6 +2,16 @@ use super::*;
 use crate::{panel::choices, settings_window::SettingsPage};
 use gpui_component::switch::Switch;
 
+/// Runs `build` in a stack frame of its own.
+///
+/// Unoptimized builds give every temporary element its own slot, so one function that
+/// builds all settings pages needed over 600 KB of stack whichever page was open, and
+/// Windows only reserves 1 MB for the main thread by default.
+#[inline(never)]
+fn on_own_frame<R>(build: impl FnOnce() -> R) -> R {
+    build()
+}
+
 impl Screen {
     #[allow(dead_code)]
     pub fn settings(&self, p: Palette, cx: &Context<Self>) -> AnyElement {
@@ -50,9 +60,11 @@ impl Screen {
         }
         macro_rules! preference {
             ($field:ident,$id:literal,$control:expr) => {
-                Self::preference($id, prefs.$field != defaults.$field, $control, p, cx, {
-                    let value = defaults.$field.to_owned();
-                    move |s, _, _| s.prefs.$field = value.to_owned()
+                on_own_frame(|| {
+                    Self::preference($id, prefs.$field != defaults.$field, $control, p, cx, {
+                        let value = defaults.$field.to_owned();
+                        move |s, _, _| s.prefs.$field = value.to_owned()
+                    })
                 })
             };
         }
@@ -78,50 +90,54 @@ impl Screen {
         macro_rules! meta_toggle {
             ($field:ident,$id:literal,$disabled:expr) => {{
                 let lbl = crate::settings_registry::label($id);
-                Self::preference(
-                    $id,
-                    prefs.metadata.$field != defaults.metadata.$field,
-                    gpui_component::switch::Switch::new(concat!("meta-switch-", $id))
-                        .checked(prefs.metadata.$field)
-                        .disabled($disabled)
-                        .color(p.accent)
-                        .accessibility_label(lbl)
-                        .tab_stop(true)
-                        .on_change(cx.listener(|s, value: &bool, _, cx| {
-                            s.prefs.metadata.$field = *value;
-                            s.save(cx)
-                        })),
-                    p,
-                    cx,
-                    {
-                        let value = defaults.metadata.$field;
-                        move |s, _, _| s.prefs.metadata.$field = value
-                    },
-                )
+                on_own_frame(|| {
+                    Self::preference(
+                        $id,
+                        prefs.metadata.$field != defaults.metadata.$field,
+                        gpui_component::switch::Switch::new(concat!("meta-switch-", $id))
+                            .checked(prefs.metadata.$field)
+                            .disabled($disabled)
+                            .color(p.accent)
+                            .accessibility_label(lbl)
+                            .tab_stop(true)
+                            .on_change(cx.listener(|s, value: &bool, _, cx| {
+                                s.prefs.metadata.$field = *value;
+                                s.save(cx)
+                            })),
+                        p,
+                        cx,
+                        {
+                            let value = defaults.metadata.$field;
+                            move |s, _, _| s.prefs.metadata.$field = value
+                        },
+                    )
+                })
             }};
         }
         macro_rules! status_vis_toggle {
             ($field:ident,$id:literal) => {{
                 let lbl = crate::settings_registry::label($id);
-                Self::preference(
-                    $id,
-                    prefs.status_bar.$field != defaults.status_bar.$field,
-                    gpui_component::switch::Switch::new(concat!("sb-switch-", $id))
-                        .checked(prefs.status_bar.$field)
-                        .color(p.accent)
-                        .accessibility_label(lbl)
-                        .tab_stop(true)
-                        .on_change(cx.listener(|s, value: &bool, _, cx| {
-                            s.prefs.status_bar.$field = *value;
-                            s.save(cx)
-                        })),
-                    p,
-                    cx,
-                    {
-                        let value = defaults.status_bar.$field;
-                        move |s, _, _| s.prefs.status_bar.$field = value
-                    },
-                )
+                on_own_frame(|| {
+                    Self::preference(
+                        $id,
+                        prefs.status_bar.$field != defaults.status_bar.$field,
+                        gpui_component::switch::Switch::new(concat!("sb-switch-", $id))
+                            .checked(prefs.status_bar.$field)
+                            .color(p.accent)
+                            .accessibility_label(lbl)
+                            .tab_stop(true)
+                            .on_change(cx.listener(|s, value: &bool, _, cx| {
+                                s.prefs.status_bar.$field = *value;
+                                s.save(cx)
+                            })),
+                        p,
+                        cx,
+                        {
+                            let value = defaults.status_bar.$field;
+                            move |s, _, _| s.prefs.status_bar.$field = value
+                        },
+                    )
+                })
             }};
         }
         macro_rules! choice {
@@ -145,7 +161,7 @@ impl Screen {
         }
 
         match page {
-            SettingsPage::General => {
+            SettingsPage::General => on_own_frame(|| {
                 let lang_codes = [i18n::LANGUAGE_SYSTEM, "en-US", "pt-BR"];
                 let lang_labels = vec![
                     i18n::t("pref-language-system"),
@@ -157,29 +173,31 @@ impl Screen {
                     "pt-BR" => i18n::Locale::PtBr.native_name().to_string(),
                     _ => i18n::t("pref-language-system"),
                 };
-                let language_row = Self::preference(
-                    "language",
-                    prefs.language != defaults.language,
-                    choices(
+                let language_row = on_own_frame(|| {
+                    Self::preference(
                         "language",
-                        lang_current,
-                        lang_labels,
+                        prefs.language != defaults.language,
+                        choices(
+                            "language",
+                            lang_current,
+                            lang_labels,
+                            cx,
+                            move |s, i, w, cx| {
+                                s.prefs.language = lang_codes[i].into();
+                                theme(&s.prefs, w, cx);
+                                s.sync_placeholders(w, cx);
+                                s.save(cx);
+                            },
+                        ),
+                        p,
                         cx,
-                        move |s, i, w, cx| {
-                            s.prefs.language = lang_codes[i].into();
+                        |s, w, cx| {
+                            s.prefs.language = i18n::LANGUAGE_SYSTEM.into();
                             theme(&s.prefs, w, cx);
                             s.sync_placeholders(w, cx);
-                            s.save(cx);
                         },
-                    ),
-                    p,
-                    cx,
-                    |s, w, cx| {
-                        s.prefs.language = i18n::LANGUAGE_SYSTEM.into();
-                        theme(&s.prefs, w, cx);
-                        s.sync_placeholders(w, cx);
-                    },
-                );
+                    )
+                });
 
                 vec![flat_group!(
                     i18n::t("settings-section-general"),
@@ -189,9 +207,9 @@ impl Screen {
                         .child(toggle!(open_on_double_click, "open-double-click"))
                         .child(toggle!(open_on_enter, "open-enter"))
                 )]
-            }
+            }),
 
-            SettingsPage::Appearance => {
+            SettingsPage::Appearance => on_own_frame(|| {
                 let mut theme_codes: Vec<&'static str> = vec![clipx_core::theme::THEME_SYSTEM];
                 let mut theme_labels: Vec<String> = vec![i18n::t("pref-theme-system")];
                 for id in ThemeId::ALL {
@@ -215,16 +233,33 @@ impl Screen {
                     }
                     ThemePreference::Theme(other) => other.display_name().to_string(),
                 };
-                let theme_row = Self::preference(
-                    "theme",
-                    current_pref != default_pref,
-                    choices(
+                let theme_row = on_own_frame(|| {
+                    Self::preference(
                         "theme",
-                        theme_current,
-                        theme_labels,
+                        current_pref != default_pref,
+                        choices(
+                            "theme",
+                            theme_current,
+                            theme_labels,
+                            cx,
+                            move |s, i, w, cx| {
+                                s.prefs.theme = theme_codes[i].into();
+                                theme(&s.prefs, w, cx);
+                                if s.prefs.accent.is_empty() {
+                                    let def_hex = default_accent_hex(active_theme_id(cx));
+                                    s.accent_input.update(cx, |input, cx| {
+                                        input.set_placeholder(def_hex, w, cx);
+                                        input.set_value(def_hex, w, cx);
+                                    });
+                                }
+                                s.save(cx);
+                            },
+                        )
+                        .into_any_element(),
+                        p,
                         cx,
-                        move |s, i, w, cx| {
-                            s.prefs.theme = theme_codes[i].into();
+                        |s, w, cx| {
+                            s.prefs.theme = ThemeId::DefaultDark.id().into();
                             theme(&s.prefs, w, cx);
                             if s.prefs.accent.is_empty() {
                                 let def_hex = default_accent_hex(active_theme_id(cx));
@@ -233,40 +268,27 @@ impl Screen {
                                     input.set_value(def_hex, w, cx);
                                 });
                             }
-                            s.save(cx);
                         },
                     )
-                    .into_any_element(),
-                    p,
-                    cx,
-                    |s, w, cx| {
-                        s.prefs.theme = ThemeId::DefaultDark.id().into();
-                        theme(&s.prefs, w, cx);
-                        if s.prefs.accent.is_empty() {
+                });
+                let accent_row = on_own_frame(|| {
+                    Self::preference(
+                        "accent-color",
+                        !prefs.accent.is_empty(),
+                        self.accent_control(p, cx),
+                        p,
+                        cx,
+                        |s, w, cx| {
+                            s.prefs.accent.clear();
+                            theme(&s.prefs, w, cx);
                             let def_hex = default_accent_hex(active_theme_id(cx));
                             s.accent_input.update(cx, |input, cx| {
                                 input.set_placeholder(def_hex, w, cx);
                                 input.set_value(def_hex, w, cx);
                             });
-                        }
-                    },
-                );
-                let accent_row = Self::preference(
-                    "accent-color",
-                    !prefs.accent.is_empty(),
-                    self.accent_control(p, cx),
-                    p,
-                    cx,
-                    |s, w, cx| {
-                        s.prefs.accent.clear();
-                        theme(&s.prefs, w, cx);
-                        let def_hex = default_accent_hex(active_theme_id(cx));
-                        s.accent_input.update(cx, |input, cx| {
-                            input.set_placeholder(def_hex, w, cx);
-                            input.set_value(def_hex, w, cx);
-                        });
-                    },
-                );
+                        },
+                    )
+                });
                 let font_options: Vec<String> = clipx_core::AVAILABLE_FONTS
                     .iter()
                     .map(|&f| f.to_string())
@@ -279,125 +301,133 @@ impl Screen {
                     &prefs.secondary_font,
                     clipx_core::DEFAULT_SECONDARY_FONT,
                 );
-                let primary_font_row = Self::preference(
-                    "primary-font",
-                    current_primary != clipx_core::DEFAULT_PRIMARY_FONT,
-                    choices(
+                let primary_font_row = on_own_frame(|| {
+                    Self::preference(
                         "primary-font",
-                        current_primary.to_string(),
-                        font_options.clone(),
-                        cx,
-                        |s, i, _, cx| {
-                            if let Some(&family) = clipx_core::AVAILABLE_FONTS.get(i) {
-                                s.prefs.primary_font = family.into();
-                                set_active_fonts(
-                                    &s.prefs.primary_font,
-                                    &s.prefs.secondary_font,
-                                    cx,
-                                );
-                                s.save(cx);
-                            }
-                        },
-                    ),
-                    p,
-                    cx,
-                    |s, _, cx| {
-                        s.prefs.primary_font = clipx_core::DEFAULT_PRIMARY_FONT.into();
-                        set_active_fonts(&s.prefs.primary_font, &s.prefs.secondary_font, cx);
-                    },
-                );
-                let secondary_font_row = Self::preference(
-                    "secondary-font",
-                    current_secondary != clipx_core::DEFAULT_SECONDARY_FONT,
-                    choices(
-                        "secondary-font",
-                        current_secondary.to_string(),
-                        font_options,
-                        cx,
-                        |s, i, _, cx| {
-                            if let Some(&family) = clipx_core::AVAILABLE_FONTS.get(i) {
-                                s.prefs.secondary_font = family.into();
-                                set_active_fonts(
-                                    &s.prefs.primary_font,
-                                    &s.prefs.secondary_font,
-                                    cx,
-                                );
-                                s.save(cx);
-                            }
-                        },
-                    ),
-                    p,
-                    cx,
-                    |s, _, cx| {
-                        s.prefs.secondary_font = clipx_core::DEFAULT_SECONDARY_FONT.into();
-                        set_active_fonts(&s.prefs.primary_font, &s.prefs.secondary_font, cx);
-                    },
-                );
-                let ui_size = clipx_core::normalize_ui_font_size(prefs.ui_font_size);
-                let ui_font_row = Self::preference(
-                    "ui-font-size",
-                    ui_size != clipx_core::DEFAULT_UI_FONT_SIZE,
-                    row()
-                        .gap_3()
-                        .items_center()
-                        .child(
-                            div().w(px(180.)).child(
-                                gpui_component::slider::Slider::new(&self.ui_font_slider)
-                                    .accessibility_label(crate::settings_registry::label(
-                                        "ui-font-size",
-                                    )),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .w(rem_px(42.))
-                                .text_right()
-                                .font_family(mono_font(cx))
-                                .text_size(rem_px(12.5))
-                                .child(format!("{ui_size} px")),
+                        current_primary != clipx_core::DEFAULT_PRIMARY_FONT,
+                        choices(
+                            "primary-font",
+                            current_primary.to_string(),
+                            font_options.clone(),
+                            cx,
+                            |s, i, _, cx| {
+                                if let Some(&family) = clipx_core::AVAILABLE_FONTS.get(i) {
+                                    s.prefs.primary_font = family.into();
+                                    set_active_fonts(
+                                        &s.prefs.primary_font,
+                                        &s.prefs.secondary_font,
+                                        cx,
+                                    );
+                                    s.save(cx);
+                                }
+                            },
                         ),
-                    p,
-                    cx,
-                    |s, w, cx| {
-                        let size = clipx_core::DEFAULT_UI_FONT_SIZE;
-                        s.prefs.ui_font_size = size;
-                        s.ui_font_slider.update(cx, |slider, cx| {
-                            slider.set_value(size as f32, w, cx);
-                        });
-                    },
-                );
+                        p,
+                        cx,
+                        |s, _, cx| {
+                            s.prefs.primary_font = clipx_core::DEFAULT_PRIMARY_FONT.into();
+                            set_active_fonts(&s.prefs.primary_font, &s.prefs.secondary_font, cx);
+                        },
+                    )
+                });
+                let secondary_font_row = on_own_frame(|| {
+                    Self::preference(
+                        "secondary-font",
+                        current_secondary != clipx_core::DEFAULT_SECONDARY_FONT,
+                        choices(
+                            "secondary-font",
+                            current_secondary.to_string(),
+                            font_options,
+                            cx,
+                            |s, i, _, cx| {
+                                if let Some(&family) = clipx_core::AVAILABLE_FONTS.get(i) {
+                                    s.prefs.secondary_font = family.into();
+                                    set_active_fonts(
+                                        &s.prefs.primary_font,
+                                        &s.prefs.secondary_font,
+                                        cx,
+                                    );
+                                    s.save(cx);
+                                }
+                            },
+                        ),
+                        p,
+                        cx,
+                        |s, _, cx| {
+                            s.prefs.secondary_font = clipx_core::DEFAULT_SECONDARY_FONT.into();
+                            set_active_fonts(&s.prefs.primary_font, &s.prefs.secondary_font, cx);
+                        },
+                    )
+                });
+                let ui_size = clipx_core::normalize_ui_font_size(prefs.ui_font_size);
+                let ui_font_row = on_own_frame(|| {
+                    Self::preference(
+                        "ui-font-size",
+                        ui_size != clipx_core::DEFAULT_UI_FONT_SIZE,
+                        row()
+                            .gap_3()
+                            .items_center()
+                            .child(
+                                div().w(px(180.)).child(
+                                    gpui_component::slider::Slider::new(&self.ui_font_slider)
+                                        .accessibility_label(crate::settings_registry::label(
+                                            "ui-font-size",
+                                        )),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .w(rem_px(42.))
+                                    .text_right()
+                                    .font_family(mono_font(cx))
+                                    .text_size(rem_px(12.5))
+                                    .child(format!("{ui_size} px")),
+                            ),
+                        p,
+                        cx,
+                        |s, w, cx| {
+                            let size = clipx_core::DEFAULT_UI_FONT_SIZE;
+                            s.prefs.ui_font_size = size;
+                            s.ui_font_slider.update(cx, |slider, cx| {
+                                slider.set_value(size as f32, w, cx);
+                            });
+                        },
+                    )
+                });
                 let meta_disabled = !prefs.metadata.show_technical;
 
                 let horizontal = prefs.navigation_layout == NavigationLayout::Horizontal;
-                let navigation_row = Self::preference(
-                    "navigation-layout",
-                    prefs.navigation_layout != defaults.navigation_layout,
-                    choices(
+                let navigation_row = on_own_frame(|| {
+                    Self::preference(
                         "navigation-layout",
-                        i18n::t(if horizontal {
-                            "layout-horizontal"
-                        } else {
-                            "layout-vertical"
-                        }),
-                        vec![i18n::t("layout-vertical"), i18n::t("layout-horizontal")],
-                        cx,
-                        |s, i, _, cx| {
-                            s.prefs.navigation_layout = if i == 1 {
-                                NavigationLayout::Horizontal
+                        prefs.navigation_layout != defaults.navigation_layout,
+                        choices(
+                            "navigation-layout",
+                            i18n::t(if horizontal {
+                                "layout-horizontal"
                             } else {
-                                NavigationLayout::Vertical
-                            };
-                            s.save(cx);
+                                "layout-vertical"
+                            }),
+                            vec![i18n::t("layout-vertical"), i18n::t("layout-horizontal")],
+                            cx,
+                            |s, i, _, cx| {
+                                s.prefs.navigation_layout = if i == 1 {
+                                    NavigationLayout::Horizontal
+                                } else {
+                                    NavigationLayout::Vertical
+                                };
+                                s.save(cx);
+                                cx.refresh_windows();
+                            },
+                        ),
+                        p,
+                        cx,
+                        |s, _, cx| {
+                            s.prefs.navigation_layout = NavigationLayout::default();
                             cx.refresh_windows();
                         },
-                    ),
-                    p,
-                    cx,
-                    |s, _, cx| {
-                        s.prefs.navigation_layout = NavigationLayout::default();
-                        cx.refresh_windows();
-                    },
-                );
+                    )
+                });
 
                 // Anchor 0: Theme · Anchor 1: Layout · Anchor 2: Fonts · Anchor 3: Download
                 // metadata · Anchor 4: Status bar
@@ -432,7 +462,7 @@ impl Screen {
                         .child(status_vis_toggle!(show_status, "sb-status"))
                         .child(status_vis_toggle!(show_speed, "sb-speed"))
                         .child(status_vis_toggle!(show_update, "sb-update"))
-                        .child(Self::preference(
+                        .child(on_own_frame(|| Self::preference(
                             "reset-statusbar",
                             false,
                             Button::new("reset-statusbar")
@@ -450,11 +480,11 @@ impl Screen {
                             p,
                             cx,
                             |_, _, _| {},
-                        ))),
+                        )))),
                 ]
-            }
+            }),
 
-            SettingsPage::Notifications => {
+            SettingsPage::Notifications => on_own_frame(|| {
                 let np = &prefs.notification_prefs;
                 let nd = &defaults.notification_prefs;
                 let master_enabled = np.enabled && prefs.notifications;
@@ -463,41 +493,44 @@ impl Screen {
                         let cur = np.$field;
                         let def = nd.$field;
                         let disabled = $disabled;
-                        Self::preference(
-                            $id,
-                            cur != def,
-                            Switch::new($id)
-                                .checked(cur)
-                                .disabled(disabled)
-                                .on_click(cx.listener(move |s, checked: &bool, _, cx| {
-                                    s.prefs.notification_prefs.$field = *checked;
-                                    s.save(cx);
-                                })),
-                            p,
-                            cx,
-                            move |s, _, _| {
-                                s.prefs.notification_prefs.$field = def;
-                            },
-                        )
+                        on_own_frame(|| {
+                            Self::preference(
+                                $id,
+                                cur != def,
+                                Switch::new($id).checked(cur).disabled(disabled).on_click(
+                                    cx.listener(move |s, checked: &bool, _, cx| {
+                                        s.prefs.notification_prefs.$field = *checked;
+                                        s.save(cx);
+                                    }),
+                                ),
+                                p,
+                                cx,
+                                move |s, _, _| {
+                                    s.prefs.notification_prefs.$field = def;
+                                },
+                            )
+                        })
                     }};
                 }
-                let master_row = Self::preference(
-                    "notif-enabled",
-                    master_enabled != nd.enabled,
-                    Switch::new("notif-enabled")
-                        .checked(master_enabled)
-                        .on_click(cx.listener(|s, checked: &bool, _, cx| {
-                            s.prefs.notifications = *checked;
-                            s.prefs.notification_prefs.enabled = *checked;
-                            s.save(cx);
-                        })),
-                    p,
-                    cx,
-                    |s, _, _| {
-                        s.prefs.notifications = true;
-                        s.prefs.notification_prefs.enabled = true;
-                    },
-                );
+                let master_row = on_own_frame(|| {
+                    Self::preference(
+                        "notif-enabled",
+                        master_enabled != nd.enabled,
+                        Switch::new("notif-enabled")
+                            .checked(master_enabled)
+                            .on_click(cx.listener(|s, checked: &bool, _, cx| {
+                                s.prefs.notifications = *checked;
+                                s.prefs.notification_prefs.enabled = *checked;
+                                s.save(cx);
+                            })),
+                        p,
+                        cx,
+                        |s, _, _| {
+                            s.prefs.notifications = true;
+                            s.prefs.notification_prefs.enabled = true;
+                        },
+                    )
+                });
                 let sub_disabled = !master_enabled;
                 vec![flat_group!(
                     i18n::t("settings-section-notifications"),
@@ -521,9 +554,9 @@ impl Screen {
                             sub_disabled
                         ))
                 )]
-            }
+            }),
 
-            SettingsPage::Downloads => {
+            SettingsPage::Downloads => on_own_frame(|| {
                 let behavior_labels = vec![
                     i18n::t("behavior-ask"),
                     i18n::t("behavior-smart"),
@@ -536,27 +569,29 @@ impl Screen {
                     NewDownloadBehavior::Custom => i18n::t("behavior-custom"),
                     NewDownloadBehavior::Batch => i18n::t("behavior-batch"),
                 };
-                let behavior_row = Self::preference(
-                    "new-download-behavior",
-                    prefs.new_download_behavior != defaults.new_download_behavior,
-                    choices(
+                let behavior_row = on_own_frame(|| {
+                    Self::preference(
                         "new-download-behavior",
-                        current_behavior,
-                        behavior_labels,
+                        prefs.new_download_behavior != defaults.new_download_behavior,
+                        choices(
+                            "new-download-behavior",
+                            current_behavior,
+                            behavior_labels,
+                            cx,
+                            |s, i, _, _| {
+                                s.prefs.new_download_behavior = match i {
+                                    1 => NewDownloadBehavior::Smart,
+                                    2 => NewDownloadBehavior::Custom,
+                                    3 => NewDownloadBehavior::Batch,
+                                    _ => NewDownloadBehavior::Ask,
+                                };
+                            },
+                        ),
+                        p,
                         cx,
-                        |s, i, _, _| {
-                            s.prefs.new_download_behavior = match i {
-                                1 => NewDownloadBehavior::Smart,
-                                2 => NewDownloadBehavior::Custom,
-                                3 => NewDownloadBehavior::Batch,
-                                _ => NewDownloadBehavior::Ask,
-                            };
-                        },
-                    ),
-                    p,
-                    cx,
-                    |s, _, _| s.prefs.new_download_behavior = NewDownloadBehavior::Ask,
-                );
+                        |s, _, _| s.prefs.new_download_behavior = NewDownloadBehavior::Ask,
+                    )
+                });
                 let general_section =
                     flat_group!(i18n::t("settings-sub-downloads-general"), |d: Div| d
                         .child(behavior_row)
@@ -585,51 +620,55 @@ impl Screen {
                     .collect();
                 let active_idx = profile_ids.iter().position(|id| id == &active_prof.id);
                 let active_default_id = profiles::default_profile_id();
-                let active_profile_row = Self::preference(
-                    "active-profile",
-                    active_prof.id != active_default_id,
-                    choices(
+                let active_profile_row = on_own_frame(|| {
+                    Self::preference(
                         "active-profile",
-                        active_prof.name.clone(),
-                        profile_labels,
+                        active_prof.id != active_default_id,
+                        choices(
+                            "active-profile",
+                            active_prof.name.clone(),
+                            profile_labels,
+                            cx,
+                            move |s, i, w, cx| {
+                                if let Some(id) = profile_ids.get(i) {
+                                    s.set_active_profile(id, w, cx);
+                                }
+                            },
+                        ),
+                        p,
                         cx,
-                        move |s, i, w, cx| {
-                            if let Some(id) = profile_ids.get(i) {
-                                s.set_active_profile(id, w, cx);
+                        move |s, w, cx| {
+                            let def_id = profiles::default_profile_id();
+                            if s.prefs.profile_by_id(&def_id).is_some() {
+                                s.prefs.active_profile_id = def_id;
+                                let next = s.prefs.active_profile().clone();
+                                s.sync_profile_inputs(&next, w, cx);
+                                cx.refresh_windows();
                             }
                         },
-                    ),
-                    p,
-                    cx,
-                    move |s, w, cx| {
-                        let def_id = profiles::default_profile_id();
-                        if s.prefs.profile_by_id(&def_id).is_some() {
-                            s.prefs.active_profile_id = def_id;
-                            let next = s.prefs.active_profile().clone();
-                            s.sync_profile_inputs(&next, w, cx);
-                            cx.refresh_windows();
-                        }
-                    },
-                );
+                    )
+                });
                 let _ = active_idx;
-                let manage_profiles_row = Self::preference(
-                    "manage-profiles",
-                    false,
-                    Button::new("btn-manage-profiles")
-                        .small()
-                        .outline()
-                        .rounded(px(6.))
-                        .h(rem_px(28.))
-                        .px_3()
-                        .icon(icon("settings").size(px(13.)))
-                        .label(i18n::t("profile-manage"))
-                        .on_click(|_, _, cx| {
-                            crate::profiles_window::open_profiles_window(cx);
-                        }),
-                    p,
-                    cx,
-                    |_, _, _| {},
-                );
+                let manage_profiles_row = on_own_frame(|| {
+                    Self::preference(
+                        "manage-profiles",
+                        false,
+                        Button::new("btn-manage-profiles")
+                            .small()
+                            .outline()
+                            .rounded(px(6.))
+                            .h(rem_px(28.))
+                            .px_3()
+                            .icon(icon("settings").size(px(13.)))
+                            .label(i18n::t("profile-manage"))
+                            .on_click(|_, _, cx| {
+                                crate::profiles_window::open_profiles_window(cx);
+                            }),
+                        p,
+                        cx,
+                        |_, _, _| {},
+                    )
+                });
                 let profiles_group = flat_group!(i18n::t("profile-section-profiles"), |d: Div| d
                     .child(active_profile_row)
                     .child(manage_profiles_row));
@@ -668,97 +707,101 @@ impl Screen {
                 let mut sections = vec![general_section, profiles_group];
                 sections.extend(config_groups);
                 sections
-            }
+            }),
 
             SettingsPage::Storage => self.storage_sections(p, cx),
 
-            SettingsPage::Network => {
+            SettingsPage::Network => on_own_frame(|| {
                 let speed_raw = self.speed_limit_input.read(cx).value().to_string();
                 let speed_invalid =
                     !speed_raw.trim().is_empty() && speed_raw.trim().parse::<u32>().is_err();
-                let speed_limit_row = Self::preference(
-                    "speed-limit",
-                    prefs.speed_limit != defaults.speed_limit
-                        || prefs.speed_unit != defaults.speed_unit,
-                    row()
-                        .gap_2()
-                        .when(speed_invalid, |d| {
-                            d.child(caption("0-9", p).text_size(rem_px(11.)).text_color(p.bad))
-                        })
-                        .child(
-                            div()
-                                .w(px(86.))
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(if speed_invalid { p.bad } else { p.line })
-                                .bg(p.rail)
-                                .font_family(mono_font(cx))
-                                .child(clipboard::input(
-                                    &self.speed_limit_input,
-                                    Input::new(&self.speed_limit_input)
-                                        .small()
-                                        .appearance(false)
-                                        .bordered(false)
-                                        .focus_bordered(false),
-                                )),
-                        )
-                        .child(choices(
-                            "speed-unit",
-                            prefs.speed_unit.clone(),
-                            vec!["KiB/s".into(), "MiB/s".into()],
-                            cx,
-                            |s, i, _, _| {
-                                s.prefs.speed_unit = ["KiB/s", "MiB/s"][i].into();
-                                s.send(Request::Settings(Box::new(s.prefs.clone())));
-                            },
-                        )),
-                    p,
-                    cx,
-                    |s, w, cx| {
-                        s.prefs.speed_limit = 0;
-                        s.prefs.speed_unit = "MiB/s".into();
-                        set(&s.speed_limit_input, "0".into(), w, cx);
-                    },
-                );
+                let speed_limit_row = on_own_frame(|| {
+                    Self::preference(
+                        "speed-limit",
+                        prefs.speed_limit != defaults.speed_limit
+                            || prefs.speed_unit != defaults.speed_unit,
+                        row()
+                            .gap_2()
+                            .when(speed_invalid, |d| {
+                                d.child(caption("0-9", p).text_size(rem_px(11.)).text_color(p.bad))
+                            })
+                            .child(
+                                div()
+                                    .w(px(86.))
+                                    .rounded(px(6.))
+                                    .border_1()
+                                    .border_color(if speed_invalid { p.bad } else { p.line })
+                                    .bg(p.rail)
+                                    .font_family(mono_font(cx))
+                                    .child(clipboard::input(
+                                        &self.speed_limit_input,
+                                        Input::new(&self.speed_limit_input)
+                                            .small()
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .focus_bordered(false),
+                                    )),
+                            )
+                            .child(choices(
+                                "speed-unit",
+                                prefs.speed_unit.clone(),
+                                vec!["KiB/s".into(), "MiB/s".into()],
+                                cx,
+                                |s, i, _, _| {
+                                    s.prefs.speed_unit = ["KiB/s", "MiB/s"][i].into();
+                                    s.send(Request::Settings(Box::new(s.prefs.clone())));
+                                },
+                            )),
+                        p,
+                        cx,
+                        |s, w, cx| {
+                            s.prefs.speed_limit = 0;
+                            s.prefs.speed_unit = "MiB/s".into();
+                            set(&s.speed_limit_input, "0".into(), w, cx);
+                        },
+                    )
+                });
                 let proxy_raw = self.proxy_input.read(cx).value().to_string();
                 let proxy_invalid = !valid_proxy(&proxy_raw);
-                let proxy_row = Self::preference(
-                    "proxy",
-                    !prefs.proxy.is_empty(),
-                    row()
-                        .gap_2()
-                        .when(proxy_invalid, |d| {
-                            d.child(
-                                caption("http(s):// | socks5://", p)
-                                    .text_size(rem_px(11.))
-                                    .text_color(p.bad),
-                            )
-                        })
-                        .child(
-                            div()
-                                .w(px(210.))
-                                .max_w_full()
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(if proxy_invalid { p.bad } else { p.line })
-                                .bg(p.rail)
-                                .font_family(mono_font(cx))
-                                .child(clipboard::input(
-                                    &self.proxy_input,
-                                    Input::new(&self.proxy_input)
-                                        .small()
-                                        .appearance(false)
-                                        .bordered(false)
-                                        .focus_bordered(false),
-                                )),
-                        ),
-                    p,
-                    cx,
-                    |s, w, cx| {
-                        s.prefs.proxy.clear();
-                        set(&s.proxy_input, String::new(), w, cx);
-                    },
-                );
+                let proxy_row = on_own_frame(|| {
+                    Self::preference(
+                        "proxy",
+                        !prefs.proxy.is_empty(),
+                        row()
+                            .gap_2()
+                            .when(proxy_invalid, |d| {
+                                d.child(
+                                    caption("http(s):// | socks5://", p)
+                                        .text_size(rem_px(11.))
+                                        .text_color(p.bad),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .w(px(210.))
+                                    .max_w_full()
+                                    .rounded(px(6.))
+                                    .border_1()
+                                    .border_color(if proxy_invalid { p.bad } else { p.line })
+                                    .bg(p.rail)
+                                    .font_family(mono_font(cx))
+                                    .child(clipboard::input(
+                                        &self.proxy_input,
+                                        Input::new(&self.proxy_input)
+                                            .small()
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .focus_bordered(false),
+                                    )),
+                            ),
+                        p,
+                        cx,
+                        |s, w, cx| {
+                            s.prefs.proxy.clear();
+                            set(&s.proxy_input, String::new(), w, cx);
+                        },
+                    )
+                });
                 vec![flat_group!(i18n::t("settings-sub-network"), |d: Div| d
                     .child(toggle!(limit_speed, "limit-speed"))
                     .child(speed_limit_row)
@@ -775,39 +818,41 @@ impl Screen {
                         [0u32, 3, 5, 10, 20, 50]
                     ))
                     .child(proxy_row))]
-            }
+            }),
 
-            SettingsPage::Advanced => {
+            SettingsPage::Advanced => on_own_frame(|| {
                 let auto_lbl = i18n::t("pref-auto");
                 let threads_label = if prefs.ffmpeg_threads == 0 {
                     auto_lbl.clone()
                 } else {
                     prefs.ffmpeg_threads.to_string()
                 };
-                let threads_row = Self::preference(
-                    "ffmpeg-threads",
-                    prefs.ffmpeg_threads != defaults.ffmpeg_threads,
-                    choices(
+                let threads_row = on_own_frame(|| {
+                    Self::preference(
                         "ffmpeg-threads",
-                        threads_label,
-                        vec![
-                            auto_lbl,
-                            "1".into(),
-                            "2".into(),
-                            "4".into(),
-                            "8".into(),
-                            "16".into(),
-                        ],
+                        prefs.ffmpeg_threads != defaults.ffmpeg_threads,
+                        choices(
+                            "ffmpeg-threads",
+                            threads_label,
+                            vec![
+                                auto_lbl,
+                                "1".into(),
+                                "2".into(),
+                                "4".into(),
+                                "8".into(),
+                                "16".into(),
+                            ],
+                            cx,
+                            |s, i, _, _| {
+                                s.prefs.ffmpeg_threads = [0, 1, 2, 4, 8, 16][i];
+                                s.send(Request::Settings(Box::new(s.prefs.clone())));
+                            },
+                        ),
+                        p,
                         cx,
-                        |s, i, _, _| {
-                            s.prefs.ffmpeg_threads = [0, 1, 2, 4, 8, 16][i];
-                            s.send(Request::Settings(Box::new(s.prefs.clone())));
-                        },
-                    ),
-                    p,
-                    cx,
-                    |s, _, _| s.prefs.ffmpeg_threads = 0,
-                );
+                        |s, _, _| s.prefs.ffmpeg_threads = 0,
+                    )
+                });
 
                 // Anchor 0: Download behavior · Anchor 1: Post-processing
                 vec![
@@ -834,9 +879,9 @@ impl Screen {
                         ))
                         .child(threads_row)),
                 ]
-            }
+            }),
 
-            SettingsPage::Tools => {
+            SettingsPage::Tools => on_own_frame(|| {
                 let conv_lbl = crate::settings_registry::label("tools-converter-enabled");
                 let cmp_lbl = crate::settings_registry::label("tools-compressor-enabled");
                 let term_lbl = crate::settings_registry::label("tools-terminal-enabled");
@@ -914,99 +959,110 @@ impl Screen {
                 // Anchor 0: General · Anchor 1: Converter · Anchor 2: Compressor
                 // Anchor 3: Terminal · Anchor 4: Diagnostics
                 let term_autoscroll_lbl = crate::settings_registry::label("term-autoscroll");
-                let term_autoscroll_row = Self::preference(
-                    "term-autoscroll",
-                    prefs.terminal.auto_scroll != defaults.terminal.auto_scroll,
-                    gpui_component::switch::Switch::new("switch-term-autoscroll")
-                        .checked(prefs.terminal.auto_scroll)
-                        .color(p.accent)
-                        .accessibility_label(term_autoscroll_lbl)
-                        .tab_stop(true)
-                        .on_change(cx.listener(|s, v: &bool, _, cx| {
-                            s.prefs.terminal.auto_scroll = *v;
-                            s.save(cx);
-                        })),
-                    p,
-                    cx,
-                    |s, _, _| s.prefs.terminal.auto_scroll = true,
-                );
+                let term_autoscroll_row = on_own_frame(|| {
+                    Self::preference(
+                        "term-autoscroll",
+                        prefs.terminal.auto_scroll != defaults.terminal.auto_scroll,
+                        gpui_component::switch::Switch::new("switch-term-autoscroll")
+                            .checked(prefs.terminal.auto_scroll)
+                            .color(p.accent)
+                            .accessibility_label(term_autoscroll_lbl)
+                            .tab_stop(true)
+                            .on_change(cx.listener(|s, v: &bool, _, cx| {
+                                s.prefs.terminal.auto_scroll = *v;
+                                s.save(cx);
+                            })),
+                        p,
+                        cx,
+                        |s, _, _| s.prefs.terminal.auto_scroll = true,
+                    )
+                });
                 let term_wrap_lbl = crate::settings_registry::label("term-wordwrap");
-                let term_wrap_row = Self::preference(
-                    "term-wordwrap",
-                    prefs.terminal.word_wrap != defaults.terminal.word_wrap,
-                    gpui_component::switch::Switch::new("switch-term-wrap")
-                        .checked(prefs.terminal.word_wrap)
-                        .color(p.accent)
-                        .accessibility_label(term_wrap_lbl)
-                        .tab_stop(true)
-                        .on_change(cx.listener(|s, v: &bool, _, cx| {
-                            s.prefs.terminal.word_wrap = *v;
-                            s.save(cx);
-                        })),
-                    p,
-                    cx,
-                    |s, _, _| s.prefs.terminal.word_wrap = false,
-                );
+                let term_wrap_row = on_own_frame(|| {
+                    Self::preference(
+                        "term-wordwrap",
+                        prefs.terminal.word_wrap != defaults.terminal.word_wrap,
+                        gpui_component::switch::Switch::new("switch-term-wrap")
+                            .checked(prefs.terminal.word_wrap)
+                            .color(p.accent)
+                            .accessibility_label(term_wrap_lbl)
+                            .tab_stop(true)
+                            .on_change(cx.listener(|s, v: &bool, _, cx| {
+                                s.prefs.terminal.word_wrap = *v;
+                                s.save(cx);
+                            })),
+                        p,
+                        cx,
+                        |s, _, _| s.prefs.terminal.word_wrap = false,
+                    )
+                });
                 let scrollback_vals = [2000usize, 5000, 10_000, 25_000, 50_000];
-                let term_scrollback_row = Self::preference(
-                    "term-scrollback",
-                    prefs.terminal.scrollback_limit != defaults.terminal.scrollback_limit,
-                    choices(
+                let term_scrollback_row = on_own_frame(|| {
+                    Self::preference(
                         "term-scrollback",
-                        i18n::fmt_integer(prefs.terminal.scrollback_limit as u64),
-                        scrollback_vals
-                            .iter()
-                            .map(|&v| i18n::fmt_integer(v as u64))
-                            .collect(),
+                        prefs.terminal.scrollback_limit != defaults.terminal.scrollback_limit,
+                        choices(
+                            "term-scrollback",
+                            i18n::fmt_integer(prefs.terminal.scrollback_limit as u64),
+                            scrollback_vals
+                                .iter()
+                                .map(|&v| i18n::fmt_integer(v as u64))
+                                .collect(),
+                            cx,
+                            move |s, i, _, cx| {
+                                s.prefs.terminal.scrollback_limit = scrollback_vals[i];
+                                s.save(cx);
+                            },
+                        ),
+                        p,
                         cx,
-                        move |s, i, _, cx| {
-                            s.prefs.terminal.scrollback_limit = scrollback_vals[i];
-                            s.save(cx);
-                        },
-                    ),
-                    p,
-                    cx,
-                    |s, _, _| s.prefs.terminal.scrollback_limit = 10_000,
-                );
+                        |s, _, _| s.prefs.terminal.scrollback_limit = 10_000,
+                    )
+                });
                 let term_preserve_lbl = crate::settings_registry::label("term-preserve");
-                let term_preserve_row = Self::preference(
-                    "term-preserve",
-                    prefs.terminal.preserve_session_logs != defaults.terminal.preserve_session_logs,
-                    gpui_component::switch::Switch::new("switch-term-preserve")
-                        .checked(prefs.terminal.preserve_session_logs)
-                        .color(p.accent)
-                        .accessibility_label(term_preserve_lbl)
-                        .tab_stop(true)
-                        .on_change(cx.listener(|s, v: &bool, _, cx| {
-                            s.prefs.terminal.preserve_session_logs = *v;
-                            s.save(cx);
-                        })),
-                    p,
-                    cx,
-                    |s, _, _| s.prefs.terminal.preserve_session_logs = false,
-                );
-                let term_font_row = Self::preference(
-                    "term-font-size",
-                    prefs.terminal.font_size != defaults.terminal.font_size,
-                    choices(
-                        "term-font-size",
-                        format!("{} px", prefs.terminal.font_size),
-                        ["11 px", "12 px", "13 px", "14 px", "15 px"]
-                            .map(String::from)
-                            .to_vec(),
+                let term_preserve_row = on_own_frame(|| {
+                    Self::preference(
+                        "term-preserve",
+                        prefs.terminal.preserve_session_logs
+                            != defaults.terminal.preserve_session_logs,
+                        gpui_component::switch::Switch::new("switch-term-preserve")
+                            .checked(prefs.terminal.preserve_session_logs)
+                            .color(p.accent)
+                            .accessibility_label(term_preserve_lbl)
+                            .tab_stop(true)
+                            .on_change(cx.listener(|s, v: &bool, _, cx| {
+                                s.prefs.terminal.preserve_session_logs = *v;
+                                s.save(cx);
+                            })),
+                        p,
                         cx,
-                        |s, i, _, cx| {
-                            s.prefs.terminal.font_size = [11, 12, 13, 14, 15][i];
-                            s.save(cx);
-                        },
-                    ),
-                    p,
-                    cx,
-                    |s, _, _| s.prefs.terminal.font_size = 12,
-                );
+                        |s, _, _| s.prefs.terminal.preserve_session_logs = false,
+                    )
+                });
+                let term_font_row = on_own_frame(|| {
+                    Self::preference(
+                        "term-font-size",
+                        prefs.terminal.font_size != defaults.terminal.font_size,
+                        choices(
+                            "term-font-size",
+                            format!("{} px", prefs.terminal.font_size),
+                            ["11 px", "12 px", "13 px", "14 px", "15 px"]
+                                .map(String::from)
+                                .to_vec(),
+                            cx,
+                            |s, i, _, cx| {
+                                s.prefs.terminal.font_size = [11, 12, 13, 14, 15][i];
+                                s.save(cx);
+                            },
+                        ),
+                        p,
+                        cx,
+                        |s, _, _| s.prefs.terminal.font_size = 12,
+                    )
+                });
                 vec![
                     flat_group!(i18n::t("settings-sub-tools-general"), |d: Div| d
-                        .child(Self::preference(
+                        .child(on_own_frame(|| Self::preference(
                             "tools-converter-enabled",
                             prefs.converter.enabled != defaults.converter.enabled,
                             gpui_component::switch::Switch::new("switch-tools-converter")
@@ -1024,8 +1080,8 @@ impl Screen {
                             p,
                             cx,
                             |s, _, _| s.prefs.converter.enabled = true,
-                        ))
-                        .child(Self::preference(
+                        )))
+                        .child(on_own_frame(|| Self::preference(
                             "tools-compressor-enabled",
                             prefs.compressor.enabled != defaults.compressor.enabled,
                             gpui_component::switch::Switch::new("switch-tools-compressor")
@@ -1043,8 +1099,8 @@ impl Screen {
                             p,
                             cx,
                             |s, _, _| s.prefs.compressor.enabled = true,
-                        ))
-                        .child(Self::preference(
+                        )))
+                        .child(on_own_frame(|| Self::preference(
                             "tools-trimmer-enabled",
                             prefs.trimmer.enabled != defaults.trimmer.enabled,
                             gpui_component::switch::Switch::new("switch-tools-trimmer")
@@ -1064,8 +1120,8 @@ impl Screen {
                             p,
                             cx,
                             |s, _, _| s.prefs.trimmer.enabled = true,
-                        ))
-                        .child(Self::preference(
+                        )))
+                        .child(on_own_frame(|| Self::preference(
                             "tools-terminal-enabled",
                             prefs.terminal.show_in_sidebar != defaults.terminal.show_in_sidebar,
                             gpui_component::switch::Switch::new("switch-tools-terminal")
@@ -1083,8 +1139,8 @@ impl Screen {
                             p,
                             cx,
                             |s, _, _| s.prefs.terminal.show_in_sidebar = true,
-                        ))
-                        .child(Self::preference(
+                        )))
+                        .child(on_own_frame(|| Self::preference(
                             "tools-accel",
                             prefs.converter.accel_mode != defaults.converter.accel_mode,
                             accel_dd,
@@ -1104,8 +1160,8 @@ impl Screen {
                                     )),
                                 );
                             },
-                        ))
-                        .child(Self::preference(
+                        )))
+                        .child(on_own_frame(|| Self::preference(
                             "tools-max-concurrent",
                             prefs.converter.max_concurrent != defaults.converter.max_concurrent,
                             max_dd,
@@ -1124,10 +1180,10 @@ impl Screen {
                                     )),
                                 );
                             },
-                        ))),
+                        )))),
                     flat_group!(i18n::t("settings-sub-tools-converter"), |d: Div| {
                         d.child(
-                        Self::preference(
+                        on_own_frame(|| Self::preference(
                             "tools-output-dir",
                             !prefs.converter.output_dir.as_os_str().is_empty(),
                             row()
@@ -1199,12 +1255,12 @@ impl Screen {
                                     )),
                                 );
                             },
-                        )
+                        ))
                     )
                     }),
                     flat_group!(i18n::t("settings-sub-tools-compressor"), |d: Div| {
                         d.child(
-                        Self::preference(
+                        on_own_frame(|| Self::preference(
                             "tools-cmp-output-dir",
                             !prefs.compressor.output_dir.as_os_str().is_empty(),
                             row()
@@ -1277,7 +1333,7 @@ impl Screen {
                                     )),
                                 );
                             },
-                        )
+                        ))
                     )
                     }),
                     flat_group!(i18n::t("settings-sub-terminal"), |d: Div| d
@@ -1331,77 +1387,62 @@ impl Screen {
                                 .border_color(p.line.opacity(0.45))
                                 .child(caption(self.versions.clone(), p)),
                         )
-                        .child(
-                            row()
-                                .flex_wrap()
-                                .gap_2()
-                                .px_4()
-                                .py(px(11.))
-                                .border_b_1()
-                                .border_color(p.line.opacity(0.45))
-                                .child(
-                                    Button::new("check-ytdlp")
-                                        .small()
-                                        .outline()
-                                        .label(i18n::t("pref-check-updates"))
-                                        .on_click(cx.listener(|s, _, _, cx| {
-                                            s.maintenance_msg =
-                                                Some((true, i18n::t("tool-checking")));
-                                            s.send(Request::CheckYtdlpUpdate);
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(crate::widgets::with_tooltip(
-                                    "tip-update-ytdlp",
-                                    update_tip,
-                                    Button::new("update-ytdlp")
-                                        .small()
-                                        .outline()
-                                        .disabled(!self.tools.ytdlp_can_update)
-                                        .label(i18n::t("pref-update-ytdlp"))
-                                        .on_click(cx.listener(|s, _, _, cx| {
-                                            s.maintenance_msg =
-                                                Some((true, i18n::t("tool-updating")));
-                                            s.send(Request::UpdateYtdlp);
-                                            cx.notify();
-                                        })),
-                                ))
-                                .child(
-                                    Button::new("open-logs")
-                                        .small()
-                                        .outline()
-                                        .label(i18n::t("pref-open-logs"))
-                                        .on_click(|_, _, _| {
-                                            clipx_platform::open(clipx_platform::logs_dir())
-                                        }),
-                                )
-                                .child(
-                                    Button::new("clear-cache")
-                                        .small()
-                                        .outline()
-                                        .label(i18n::t("pref-clear-thumbs"))
-                                        .on_click(cx.listener(|s, _, _, cx| {
-                                            s.maintenance_msg =
-                                                Some((true, i18n::t("tool-cache-cleared")));
-                                            s.send(Request::ClearThumbnailCache);
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("copy-diag")
-                                        .small()
-                                        .outline()
-                                        .label(i18n::t("pref-copy-diag"))
-                                        .on_click(cx.listener(|s, _, w, cx| {
-                                            let report = s.system_info_report();
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                report,
-                                            ));
-                                            s.show_notice(i18n::t("tool-diag-copied"), w, cx);
-                                            cx.notify();
-                                        })),
-                                ),
-                        )
+                        .child(on_own_frame(|| row()
+                            .flex_wrap()
+                            .gap_2()
+                            .px_4()
+                            .py(px(11.))
+                            .border_b_1()
+                            .border_color(p.line.opacity(0.45))
+                            .child(on_own_frame(|| Button::new("check-ytdlp")
+                                .small()
+                                .outline()
+                                .label(i18n::t("pref-check-updates"))
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    s.maintenance_msg = Some((true, i18n::t("tool-checking")));
+                                    s.send(Request::CheckYtdlpUpdate);
+                                    cx.notify();
+                                }))))
+                            .child(on_own_frame(|| crate::widgets::with_tooltip(
+                                "tip-update-ytdlp",
+                                update_tip,
+                                Button::new("update-ytdlp")
+                                    .small()
+                                    .outline()
+                                    .disabled(!self.tools.ytdlp_can_update)
+                                    .label(i18n::t("pref-update-ytdlp"))
+                                    .on_click(cx.listener(|s, _, _, cx| {
+                                        s.maintenance_msg = Some((true, i18n::t("tool-updating")));
+                                        s.send(Request::UpdateYtdlp);
+                                        cx.notify();
+                                    })),
+                            )))
+                            .child(on_own_frame(|| Button::new("open-logs")
+                                .small()
+                                .outline()
+                                .label(i18n::t("pref-open-logs"))
+                                .on_click(|_, _, _| {
+                                    clipx_platform::open(clipx_platform::logs_dir())
+                                })))
+                            .child(on_own_frame(|| Button::new("clear-cache")
+                                .small()
+                                .outline()
+                                .label(i18n::t("pref-clear-thumbs"))
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    s.maintenance_msg = Some((true, i18n::t("tool-cache-cleared")));
+                                    s.send(Request::ClearThumbnailCache);
+                                    cx.notify();
+                                }))))
+                            .child(on_own_frame(|| Button::new("copy-diag")
+                                .small()
+                                .outline()
+                                .label(i18n::t("pref-copy-diag"))
+                                .on_click(cx.listener(|s, _, w, cx| {
+                                    let report = s.system_info_report();
+                                    cx.write_to_clipboard(ClipboardItem::new_string(report));
+                                    s.show_notice(i18n::t("tool-diag-copied"), w, cx);
+                                    cx.notify();
+                                }))))))
                         .when_some(self.maintenance_msg.clone(), |d, (ok, msg)| {
                             d.child(
                                 div()
@@ -1417,9 +1458,9 @@ impl Screen {
                             )
                         })),
                 ]
-            }
+            }),
 
-            SettingsPage::About => {
+            SettingsPage::About => on_own_frame(|| {
                 let (upd_state, meta_opt, install_mode, installed_ver) = cx
                     .try_global::<AppController>()
                     .map(|c| {
@@ -1453,16 +1494,31 @@ impl Screen {
                 macro_rules! update_toggle {
                     ($field:ident, $id:literal) => {{
                         let lbl = crate::settings_registry::label($id);
-                        Self::preference(
-                            $id,
-                            prefs.updates.$field != defaults.updates.$field,
-                            Switch::new(concat!("switch-", $id))
-                                .checked(prefs.updates.$field)
-                                .color(p.accent)
-                                .accessibility_label(lbl)
-                                .tab_stop(true)
-                                .on_change(cx.listener(|s, value: &bool, _, cx| {
-                                    s.prefs.updates.$field = *value;
+                        on_own_frame(|| {
+                            Self::preference(
+                                $id,
+                                prefs.updates.$field != defaults.updates.$field,
+                                Switch::new(concat!("switch-", $id))
+                                    .checked(prefs.updates.$field)
+                                    .color(p.accent)
+                                    .accessibility_label(lbl)
+                                    .tab_stop(true)
+                                    .on_change(cx.listener(|s, value: &bool, _, cx| {
+                                        s.prefs.updates.$field = *value;
+                                        if cx.has_global::<AppController>() {
+                                            let u = &s.prefs.updates;
+                                            cx.global::<AppController>().updater.set_prefs(
+                                                u.auto_check,
+                                                u.auto_download,
+                                                u.auto_install,
+                                            );
+                                        }
+                                        s.save(cx);
+                                    })),
+                                p,
+                                cx,
+                                |s, _, cx| {
+                                    s.prefs.updates.$field = true;
                                     if cx.has_global::<AppController>() {
                                         let u = &s.prefs.updates;
                                         cx.global::<AppController>().updater.set_prefs(
@@ -1471,22 +1527,9 @@ impl Screen {
                                             u.auto_install,
                                         );
                                     }
-                                    s.save(cx);
-                                })),
-                            p,
-                            cx,
-                            |s, _, cx| {
-                                s.prefs.updates.$field = true;
-                                if cx.has_global::<AppController>() {
-                                    let u = &s.prefs.updates;
-                                    cx.global::<AppController>().updater.set_prefs(
-                                        u.auto_check,
-                                        u.auto_download,
-                                        u.auto_install,
-                                    );
-                                }
-                            },
-                        )
+                                },
+                            )
+                        })
                     }};
                 }
 
@@ -1494,37 +1537,41 @@ impl Screen {
                 let auto_download_row = update_toggle!(auto_download, "auto-download-updates");
                 let auto_install_row = update_toggle!(auto_install, "auto-install-updates");
 
-                let current_version_row = Self::preference(
-                    "current-version",
-                    false,
-                    div()
-                        .font_family(mono.clone())
-                        .text_size(rem_px(SECONDARY))
-                        .text_color(p.text)
-                        .child(installed_ver),
-                    p,
-                    cx,
-                    |_, _, _| {},
-                );
+                let current_version_row = on_own_frame(|| {
+                    Self::preference(
+                        "current-version",
+                        false,
+                        div()
+                            .font_family(mono.clone())
+                            .text_size(rem_px(SECONDARY))
+                            .text_color(p.text)
+                            .child(installed_ver),
+                        p,
+                        cx,
+                        |_, _, _| {},
+                    )
+                });
 
-                let channel_row = Self::preference(
-                    "release-channel",
-                    false,
-                    div()
-                        .px(px(8.))
-                        .py(px(2.))
-                        .rounded_full()
-                        .bg(p.accent.opacity(0.12))
-                        .text_size(rem_px(11.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.accent)
-                        .child(i18n::t("pref-release-channel-stable")),
-                    p,
-                    cx,
-                    |_, _, _| {},
-                );
+                let channel_row = on_own_frame(|| {
+                    Self::preference(
+                        "release-channel",
+                        false,
+                        div()
+                            .px(px(8.))
+                            .py(px(2.))
+                            .rounded_full()
+                            .bg(p.accent.opacity(0.12))
+                            .text_size(rem_px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.accent)
+                            .child(i18n::t("pref-release-channel-stable")),
+                        p,
+                        cx,
+                        |_, _, _| {},
+                    )
+                });
 
-                let check_status_desc = match &upd_state {
+                let check_status_desc = on_own_frame(|| match &upd_state {
                     clipx_updater::UpdateState::Checking { .. } => {
                         i18n::t("pref-check-updates-checking")
                     }
@@ -1602,16 +1649,18 @@ impl Screen {
                     }
                     _ if !prefs.updates.auto_check => i18n::t("update-inline-bg-check-off"),
                     _ => i18n::t("pref-check-updates-info"),
-                };
+                });
 
-                let action_btn: AnyElement = match upd_state.clone() {
-                    clipx_updater::UpdateState::Checking { .. } => Button::new("btn-check-updates")
-                        .small()
-                        .outline()
-                        .disabled(true)
-                        .label(i18n::t("pref-check-updates-checking"))
-                        .into_any_element(),
-                    clipx_updater::UpdateState::Downloading { .. } => {
+                let action_btn: AnyElement = on_own_frame(|| match upd_state.clone() {
+                    clipx_updater::UpdateState::Checking { .. } => on_own_frame(|| {
+                        Button::new("btn-check-updates")
+                            .small()
+                            .outline()
+                            .disabled(true)
+                            .label(i18n::t("pref-check-updates-checking"))
+                            .into_any_element()
+                    }),
+                    clipx_updater::UpdateState::Downloading { .. } => on_own_frame(|| {
                         Button::new("btn-cancel-update")
                             .small()
                             .outline()
@@ -1622,30 +1671,32 @@ impl Screen {
                                 }
                             })
                             .into_any_element()
-                    }
-                    clipx_updater::UpdateState::Verifying { .. } => Button::new("btn-busy-update")
-                        .small()
-                        .outline()
-                        .disabled(true)
-                        .label(i18n::t("statusbar-update-verifying"))
-                        .into_any_element(),
-                    clipx_updater::UpdateState::Installing { .. } => {
+                    }),
+                    clipx_updater::UpdateState::Verifying { .. } => on_own_frame(|| {
+                        Button::new("btn-busy-update")
+                            .small()
+                            .outline()
+                            .disabled(true)
+                            .label(i18n::t("statusbar-update-verifying"))
+                            .into_any_element()
+                    }),
+                    clipx_updater::UpdateState::Installing { .. } => on_own_frame(|| {
                         Button::new("btn-installing-update")
                             .small()
                             .outline()
                             .disabled(true)
                             .label(i18n::t("statusbar-update-installing"))
                             .into_any_element()
-                    }
-                    clipx_updater::UpdateState::ReadyToInstall { .. } => {
+                    }),
+                    clipx_updater::UpdateState::ReadyToInstall { .. } => on_own_frame(|| {
                         Button::new("btn-restart-update")
                             .small()
                             .primary()
                             .label(i18n::t("pref-check-updates-restart-btn"))
                             .on_click(|_, _, cx| crate::updater_ui::request_restart_to_update(cx))
                             .into_any_element()
-                    }
-                    clipx_updater::UpdateState::UpdateAvailable(meta) => {
+                    }),
+                    clipx_updater::UpdateState::UpdateAvailable(meta) => on_own_frame(|| {
                         if can_auto_install {
                             Button::new("btn-download-update")
                                 .small()
@@ -1670,8 +1721,8 @@ impl Screen {
                                 })
                                 .into_any_element()
                         }
-                    }
-                    clipx_updater::UpdateState::Failed { .. } => {
+                    }),
+                    clipx_updater::UpdateState::Failed { .. } => on_own_frame(|| {
                         let retry_meta = meta_opt.clone().filter(|_| can_auto_install);
                         Button::new("btn-retry-update")
                             .small()
@@ -1689,30 +1740,34 @@ impl Screen {
                                 }
                             })
                             .into_any_element()
-                    }
-                    _ => Button::new("btn-check-updates")
-                        .small()
-                        .outline()
-                        .label(i18n::t("pref-check-updates-btn"))
-                        .on_click(|_, _, cx| {
-                            if cx.has_global::<AppController>() {
-                                cx.global::<AppController>().updater.check_now(true);
-                            }
-                        })
-                        .into_any_element(),
-                };
+                    }),
+                    _ => on_own_frame(|| {
+                        Button::new("btn-check-updates")
+                            .small()
+                            .outline()
+                            .label(i18n::t("pref-check-updates-btn"))
+                            .on_click(|_, _, cx| {
+                                if cx.has_global::<AppController>() {
+                                    cx.global::<AppController>().updater.check_now(true);
+                                }
+                            })
+                            .into_any_element()
+                    }),
+                });
 
-                let check_updates_row = Self::preference_with_info(
-                    "check-updates",
-                    Some(check_status_desc),
-                    false,
-                    action_btn,
-                    p,
-                    cx,
-                    |_, _, _| {},
-                );
+                let check_updates_row = on_own_frame(|| {
+                    Self::preference_with_info(
+                        "check-updates",
+                        Some(check_status_desc),
+                        false,
+                        action_btn,
+                        p,
+                        cx,
+                        |_, _, _| {},
+                    )
+                });
 
-                let inline_progress: Option<Div> = match &upd_state {
+                let inline_progress: Option<Div> = on_own_frame(|| match &upd_state {
                     clipx_updater::UpdateState::Downloading {
                         downloaded, total, ..
                     } => {
@@ -1761,18 +1816,20 @@ impl Screen {
                         )
                     }
                     _ => None,
-                };
+                });
 
-                let last_checked_row = Self::preference(
-                    "last-checked",
-                    false,
-                    div().text_size(rem_px(SECONDARY)).text_color(p.dim).child(
-                        crate::updater_ui::format_last_checked(prefs.updates.last_checked),
-                    ),
-                    p,
-                    cx,
-                    |_, _, _| {},
-                );
+                let last_checked_row = on_own_frame(|| {
+                    Self::preference(
+                        "last-checked",
+                        false,
+                        div().text_size(rem_px(SECONDARY)).text_color(p.dim).child(
+                            crate::updater_ui::format_last_checked(prefs.updates.last_checked),
+                        ),
+                        p,
+                        cx,
+                        |_, _, _| {},
+                    )
+                });
                 let (built_with_sec, build_info_sec, credits_sec) = self.about_sections(p, cx);
                 // Item 0: Centered About header card · 1: Updates · 2: Built with · 3: Build information · 4: Project and credits
                 vec![
@@ -1789,27 +1846,29 @@ impl Screen {
                             .child(last_checked_row);
                         // TEMPORARY: Debug-only button to visually inspect the update dialog preview without network access.
                         #[cfg(debug_assertions)]
-                        let d = d.child(Self::preference(
-                            "preview-update-dialog",
-                            false,
-                            Button::new("btn-preview-update-dialog")
-                                .small()
-                                .outline()
-                                .label(i18n::t("pref-preview-update-dialog"))
-                                .on_click(|_, _, cx| {
-                                    crate::updater_ui::open_update_preview(cx);
-                                }),
-                            p,
-                            cx,
-                            |_, _, _| {},
-                        ));
+                        let d = d.child(on_own_frame(|| {
+                            Self::preference(
+                                "preview-update-dialog",
+                                false,
+                                Button::new("btn-preview-update-dialog")
+                                    .small()
+                                    .outline()
+                                    .label(i18n::t("pref-preview-update-dialog"))
+                                    .on_click(|_, _, cx| {
+                                        crate::updater_ui::open_update_preview(cx);
+                                    }),
+                                p,
+                                cx,
+                                |_, _, _| {},
+                            )
+                        }));
                         d
                     }),
                     built_with_sec,
                     build_info_sec,
                     credits_sec,
                 ]
-            }
+            }),
         }
     }
 }

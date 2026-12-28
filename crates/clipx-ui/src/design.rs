@@ -1476,6 +1476,44 @@ mod asset_tests {
         }
     }
 
+    /// DirectWrite builds a font's family name from its `STAT` table, so an optical size
+    /// that is not marked elidable turns "DM Sans" into "DM Sans 14pt" on Windows only.
+    #[::core::prelude::v1::test]
+    fn bundled_fonts_do_not_put_the_optical_size_in_the_family_name() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+        let u16_at = |d: &[u8], at: usize| usize::from(u16::from_be_bytes([d[at], d[at + 1]]));
+        let u32_at = |d: &[u8], at: usize| u16_at(d, at) << 16 | u16_at(d, at + 2);
+        for dir in std::fs::read_dir(root).unwrap() {
+            for file in std::fs::read_dir(dir.unwrap().path()).unwrap() {
+                let path = file.unwrap().path();
+                if path.extension().is_none_or(|e| e != "ttf") {
+                    continue;
+                }
+                let d = std::fs::read(&path).unwrap();
+                let Some(stat) = (0..u16_at(&d, 4))
+                    .map(|i| 12 + i * 16)
+                    .find(|&record| &d[record..record + 4] == b"STAT")
+                    .map(|record| u32_at(&d, record + 8))
+                else {
+                    continue;
+                };
+                let (axis_size, axes) = (u16_at(&d, stat + 4), stat + u32_at(&d, stat + 8));
+                let values = stat + u32_at(&d, stat + 14);
+                for i in 0..u16_at(&d, stat + 12) {
+                    let value = values + u16_at(&d, values + i * 2);
+                    // Format 4 has no single axis index.
+                    if u16_at(&d, value) == 4 {
+                        continue;
+                    }
+                    let tag = axes + u16_at(&d, value + 2) * axis_size;
+                    if &d[tag..tag + 4] == b"opsz" {
+                        assert!(u16_at(&d, value + 4) & 2 != 0, "{}", path.display());
+                    }
+                }
+            }
+        }
+    }
+
     /// Collects every static SVG path referenced via `icon("...")`, `tool("...", "...")`,
     /// `tool_plain("...", "...")`, or `"icons/....svg"` across `crates/clipx-ui/src/`
     /// and verifies each resolves through `Assets::load` (catching missing assets and
