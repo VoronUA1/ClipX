@@ -935,7 +935,12 @@ batch-btn-paste = Вставити
 batch-btn-clear = Очистити
 batch-count-valid = Коректні: { $count }
 batch-count-invalid = Некоректні: { $count }
-batch-count-duplicate = { $count } дублікат
+batch-count-duplicate = { $count ->
+    [one] { $count } дублікат
+    [few] { $count } дублікати
+    [many] { $count } дублікатів
+   *[other] { $count } дубліката
+}
 batch-count-truncated = { $count } пропущено (обмеження { $max })
 batch-btn-continue = Продовжити
 batch-btn-download-all = Завантажити все
@@ -1127,8 +1132,10 @@ tip-dest-restore = Відновити значення за замовчуван
 media-input-rejected-image = «{ $file }» — це зображення. ClipX підтримує лише відео- та аудіофайли.
 media-input-rejected-unsupported = «{ $file }» не є підтримуваним форматом відео чи аудіо.
 media-input-rejected-many = { $count ->
-    Файл [one] { $count } було пропущено
-   Файли *[other] { $count } було пропущено
+    [one] { $count } файл було пропущено
+    [few] { $count } файли було пропущено
+    [many] { $count } файлів було пропущено
+   *[other] { $count } файлу було пропущено
 } — ClipX підтримує лише відео- та аудіофайли.
 media-picker-filter = Відео та аудіо
 
@@ -1176,11 +1183,18 @@ tool-settings = Налаштування
 tool-drop-compact = Перетягніть сюди ще файли
 tool-files-count = { $count ->
     [one] { $count } файл
-   *[other] { $count } файли
+    [few] { $count } файли
+    [many] { $count } файлів
+   *[other] { $count } файлу
 }
 tool-status-running = { $count } у процесі
 tool-status-done = { $count } завершено
-tool-status-failed = { $count } помилка
+tool-status-failed = { $count ->
+    [one] { $count } помилка
+    [few] { $count } помилки
+    [many] { $count } помилок
+   *[other] { $count } помилки
+}
 action-select-profile = Вибрати профіль
 
 ## Обрізувач
