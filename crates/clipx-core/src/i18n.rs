@@ -662,10 +662,10 @@ mod tests {
             );
         }
         for (key, expected) in [
-            ("search-downloads", "Пошук завантажених файлів"),
-            ("search-favorites", "Пошук серед обраного"),
-            ("search-history", "Історія пошуку"),
-            ("search-terminal", "Пошук за терміналом"),
+            ("search-downloads", "Пошук завантажень"),
+            ("search-favorites", "Пошук в обраному"),
+            ("search-history", "Пошук в історії"),
+            ("search-terminal", "Пошук у терміналі"),
         ] {
             assert_eq!(t(key), expected);
         }
