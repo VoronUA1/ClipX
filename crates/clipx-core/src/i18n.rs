@@ -596,12 +596,82 @@ mod tests {
             t_args("active-downloads", &[("count", 2usize.into())]),
             "2 активні завантаження"
         );
-        assert_eq!(
-            t_args("active-downloads", &[("count", 5usize.into())]),
-            "5 активних завантажень"
-        );
+        for (count, expected) in [
+            (1usize, "1 активне завантаження"),
+            (2, "2 активні завантаження"),
+            (4, "4 активні завантаження"),
+            (5, "5 активних завантажень"),
+            (11, "11 активних завантажень"),
+            (21, "21 активне завантаження"),
+            (22, "22 активні завантаження"),
+            (25, "25 активних завантажень"),
+        ] {
+            assert_eq!(
+                t_args("active-downloads", &[("count", count.into())]),
+                expected
+            );
+        }
+        for (count, expected) in [
+            (1usize, "1 файл"),
+            (2, "2 файли"),
+            (5, "5 файлів"),
+            (11, "11 файлів"),
+            (21, "21 файл"),
+            (22, "22 файли"),
+            (25, "25 файлів"),
+        ] {
+            assert_eq!(
+                t_args("tool-files-count", &[("count", count.into())]),
+                expected
+            );
+        }
+        for (count, expected) in [
+            (1usize, "1 файл було пропущено"),
+            (2, "2 файли було пропущено"),
+            (5, "5 файлів було пропущено"),
+            (11, "11 файлів було пропущено"),
+            (21, "21 файл було пропущено"),
+        ] {
+            assert_eq!(
+                t_args("media-input-rejected-many", &[("count", count.into())]),
+                expected
+            );
+        }
+        for (count, expected) in [
+            (1usize, "1 помилка"),
+            (2, "2 помилки"),
+            (5, "5 помилок"),
+            (11, "11 помилок"),
+            (21, "21 помилка"),
+        ] {
+            assert_eq!(
+                t_args("tool-status-failed", &[("count", count.into())]),
+                expected
+            );
+        }
+        for (count, expected) in [
+            (1usize, "1 дублікат"),
+            (2, "2 дублікати"),
+            (5, "5 дублікатів"),
+            (11, "11 дублікатів"),
+            (21, "21 дублікат"),
+        ] {
+            assert_eq!(
+                t_args("batch-count-duplicate", &[("count", count.into())]),
+                expected
+            );
+        }
+        for (key, expected) in [
+            ("search-downloads", "Пошук завантажених файлів"),
+            ("search-favorites", "Пошук серед обраного"),
+            ("search-history", "Історія пошуку"),
+            ("search-terminal", "Пошук за терміналом"),
+        ] {
+            assert_eq!(t(key), expected);
+        }
         assert_eq!(Locale::from_code("uk-UA"), Some(Locale::UkUa));
         assert_eq!(Locale::from_code("uk"), Some(Locale::UkUa));
+        assert_eq!(resolve_language_pref("uk-UA"), Locale::UkUa);
     }
 
     #[test]
