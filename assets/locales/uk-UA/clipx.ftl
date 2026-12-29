@@ -108,10 +108,10 @@ filter-completed = Завершено
 filter-failed = Не вдалося
 
 ## Заповнювачі для контекстного пошуку
-search-downloads = Пошук завантажених файлів
-search-favorites = Пошук серед обраного
-search-history = Історія пошуку
-search-terminal = Пошук за терміналом
+search-downloads = Пошук завантажень
+search-favorites = Пошук в обраному
+search-history = Пошук в історії
+search-terminal = Пошук у терміналі
 placeholder-filename = Введіть ім’я файлу...
 placeholder-folder = Виберіть папку...
 
