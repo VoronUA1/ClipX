@@ -292,7 +292,7 @@ pub fn fmt_integer_for(locale: Locale, value: u64) -> String {
     let sep = match locale {
         Locale::EnUs => ',',
         Locale::PtBr => '.',
-        Locale::UkUa => '\u00a0',
+        Locale::UkUa => '\u{00a0}',
     };
     let s = value.to_string();
     let bytes = s.as_bytes();
