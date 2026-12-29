@@ -330,11 +330,18 @@ pub fn parse_localized_f64(input: &str) -> Option<f64> {
         return None;
     }
     let normalized = match current_locale() {
-        Locale::PtBr | Locale::UkUa => {
+        Locale::PtBr => {
             if trimmed.contains(',') {
                 trimmed.replace('.', "").replace(',', ".")
             } else {
                 trimmed.to_owned()
+            }
+        }
+        Locale::UkUa => {
+            if trimmed.contains(',') {
+                trimmed.replace(".", "").replace('\u{00a0}', "").replace('\u{202f}', "").replace(' ', "").replace(',', ".")
+            } else {
+                trimmed.replace('\u{00a0}', "").replace('\u{202f}', "").replace(' ', "")
             }
         }
         Locale::EnUs => trimmed.replace(',', ""),
@@ -506,29 +513,24 @@ mod tests {
     }
 
     #[test]
-    fn pt_br_has_complete_key_and_variable_parity_with_en_us() {
+    fn all_non_english_locales_have_complete_key_and_variable_parity() {
         let (en_keys, en_vars) = extract_keys_and_vars(EN_US_FTL);
-        let (pt_keys, pt_vars) = extract_keys_and_vars(PT_BR_FTL);
-
-        let en_set: HashSet<_> = en_keys.iter().collect();
-        let pt_set: HashSet<_> = pt_keys.iter().collect();
-
-        let missing: Vec<_> = en_set.difference(&pt_set).collect();
-        let extra: Vec<_> = pt_set.difference(&en_set).collect();
-        assert!(missing.is_empty(), "Missing pt-BR keys: {missing:?}");
-        assert!(extra.is_empty(), "Extra pt-BR keys not in en-US: {extra:?}");
-
-        for key in &en_keys {
-            assert_eq!(
-                en_vars.get(key),
-                pt_vars.get(key),
-                "Variable mismatch for key `{key}` between en-US and pt-BR"
-            );
+        for (locale, source) in [(Locale::PtBr, PT_BR_FTL), (Locale::UkUa, UK_UA_FTL)] {
+            let (keys, vars) = extract_keys_and_vars(source);
+            let en_set: HashSet<_> = en_keys.iter().collect();
+            let locale_set: HashSet<_> = keys.iter().collect();
+            let missing: Vec<_> = en_set.difference(&locale_set).collect();
+            let extra: Vec<_> = locale_set.difference(&en_set).collect();
+            assert!(missing.is_empty(), "Missing keys in {}: {missing:?}", locale.code());
+            assert!(extra.is_empty(), "Extra keys in {}: {extra:?}", locale.code());
+            for key in &en_keys {
+                assert_eq!(en_vars.get(key), vars.get(key), "Variable mismatch for key `{key}` in {}", locale.code());
+            }
         }
     }
 
     #[test]
-    fn pluralization_and_fallback_work_in_both_locales() {
+    fn pluralization_and_fallback_work_in_all_locales() {
         let _guard = super::TEST_LOCALE_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -568,12 +570,18 @@ mod tests {
             "2 itens"
         );
         assert_eq!(t("nav-settings"), "Configurações");
+
+        set_locale(Locale::UkUa);
+        assert_eq!(t("nav-settings"), "Налаштування");
+        assert_eq!(t_args("active-downloads", &[("count", 2usize.into())]), "2 активні завантаження");
+        assert_eq!(t_args("active-downloads", &[("count", 5usize.into())]), "5 активних завантажень");
     }
 
     #[test]
     fn number_and_date_formatting_respects_locale() {
         assert_eq!(fmt_integer_for(Locale::EnUs, 1024), "1,024");
         assert_eq!(fmt_integer_for(Locale::PtBr, 1024), "1.024");
+        assert_eq!(fmt_integer_for(Locale::UkUa, 1024), "1\u{00a0}024");
 
         assert_eq!(
             fmt_speed_for(Locale::EnUs, 12.5 * 1024.0 * 1024.0),
@@ -590,6 +598,7 @@ mod tests {
             "Dec 22, 2026"
         );
         assert_eq!(fmt_date_unix_for(Locale::PtBr, 1_797_897_600), "22/12/2026");
+        assert_eq!(fmt_date_unix_for(Locale::UkUa, 1_797_897_600), "22.12.2026");
     }
 
     #[test]
@@ -600,6 +609,9 @@ mod tests {
         set_locale(Locale::PtBr);
         assert_eq!(parse_localized_f64("12,5"), Some(12.5));
         assert_eq!(parse_localized_f64("12.5"), Some(12.5));
+        set_locale(Locale::UkUa);
+        assert_eq!(parse_localized_f64("12,5"), Some(12.5));
+        assert_eq!(parse_localized_f64("1\u{00a0}234,5"), Some(1234.5));
         set_locale(Locale::EnUs);
         assert_eq!(parse_localized_f64("12.5"), Some(12.5));
     }
