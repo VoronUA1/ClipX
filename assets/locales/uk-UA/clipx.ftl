@@ -119,22 +119,30 @@ placeholder-folder = Виберіть папку...
 active-downloads =
     { $count ->
         [one] { $count } активне завантаження
-       *[other] { $count } активні завантаження
+        [few] { $count } активні завантаження
+        [many] { $count } активних завантажень
+       *[other] { $count } активних завантажень
     }
 queued-downloads =
     { $count ->
-        [one] { $count } очікують
-       *[other] { $count } очікують
+        [one] { $count } завантаження очікує
+        [few] { $count } завантаження очікують
+        [many] { $count } завантажень очікують
+       *[other] { $count } завантажень очікують
     }
 completed-files =
     { $count ->
         [one] { $count } завершений файл
-       *[other] { $count } завершені файли
+        [few] { $count } завершені файли
+        [many] { $count } завершених файлів
+       *[other] { $count } завершених файлів
     }
 selected-items =
     { $count ->
         [one] { $count } елемент вибрано
-       *[other] { $count } елементи вибрано
+        [few] { $count } елементи вибрано
+        [many] { $count } елементів вибрано
+       *[other] { $count } елементів вибрано
     }
 download-completed-msg = Завантаження завершено: { $title }
 download-failed-msg = Не вдалося завантажити { $title }.
@@ -369,8 +377,10 @@ notice-terminal-empty-export = Вивід терміналу для експор
 dialog-quit-title = Активні завантаження тривають
 dialog-quit-desc =
     { $count ->
-        [one] Є { $count } активних завантажень. Вихід із програми зараз скасує їх.
-       *[other] Є { $count } активних завантажень. Вихід із програми зараз скасує їх.
+        [one] Є { $count } активне завантаження. Якщо вийти зараз, його буде скасовано.
+        [few] Є { $count } активні завантаження. Якщо вийти зараз, їх буде скасовано.
+        [many] Є { $count } активних завантажень. Якщо вийти зараз, їх буде скасовано.
+       *[other] Є { $count } активних завантажень. Якщо вийти зараз, їх буде скасовано.
     }
 dialog-quit-confirm = Вийти з ClipX
 
@@ -506,6 +516,8 @@ playlist-deselect-all = Скасувати вибір усього
 playlist-count =
     { $count ->
         [one] { $count } відео
+        [few] { $count } відео
+        [many] { $count } відео
        *[other] { $count } відео
     }
 settings-open-file = Редагувати у файлі settings.toml
@@ -645,12 +657,16 @@ playlist-popover-title = Медіафайли у списку відтворен
 playlist-items-count =
     { $count ->
         [one] { $count } елемент
+        [few] { $count } елементи
+        [many] { $count } елементів
        *[other] { $count } елементів
     }
 playlist-popover-available =
     { $count ->
         [one] { $count } доступний файл
-       *[other] { $count } доступні файли
+        [few] { $count } доступні файли
+        [many] { $count } доступних файлів
+       *[other] { $count } доступних файлів
     }
 playlist-popover-search = Пошук медіафайлів у списку відтворення...
 playlist-popover-open-folder = Відкрити папку зі списком відтворення
