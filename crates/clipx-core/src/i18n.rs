@@ -341,8 +341,7 @@ pub fn parse_localized_f64(input: &str) -> Option<f64> {
         Locale::UkUa => {
             if trimmed.contains(',') {
                 trimmed
-                    .replace(".", "")
-.replace(['\u{00a0}', '\u{202f}', ' '], "")
+                    .replace(['.', '\u{00a0}', '\u{202f}', ' '], "")
                     .replace(',', ".")
             } else {
                 trimmed.replace(['\u{00a0}', '\u{202f}', ' '], "")
