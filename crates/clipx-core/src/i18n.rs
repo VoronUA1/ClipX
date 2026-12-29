@@ -172,7 +172,8 @@ pub fn set_locale(locale: Locale) {
     ACTIVE_LOCALE.store(locale as u8, Ordering::Relaxed);
 }
 
-/// Applies a language preference (`"system"`, `"en-US"`, `"pt-BR"`) and returns the resolved `Locale`.
+/// Applies a language preference and returns the resolved `Locale`.
+/// Supported values are `"system"`, `"en-US"`, `"pt-BR"` and `"uk-UA"`.
 pub fn set_language_pref(pref: &str) -> Locale {
     let locale = resolve_language_pref(pref);
     set_locale(locale);
@@ -339,7 +340,12 @@ pub fn parse_localized_f64(input: &str) -> Option<f64> {
         }
         Locale::UkUa => {
             if trimmed.contains(',') {
-                trimmed.replace(".", "").replace('\u{00a0}', "").replace('\u{202f}', "").replace(' ', "").replace(',', ".")
+                trimmed
+                    .replace(".", "")
+                    .replace('\u{00a0}', "")
+                    .replace('\u{202f}', "")
+                    .replace(' ', "")
+                    .replace(',', ".")
             } else {
                 trimmed.replace('\u{00a0}', "").replace('\u{202f}', "").replace(' ', "")
             }
