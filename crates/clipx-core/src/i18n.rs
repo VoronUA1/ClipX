@@ -99,7 +99,7 @@ pub fn detect_system_locale() -> Locale {
     Locale::EnUs
 }
 
-/// Resolves a persisted language preference (`"system"`, `"en-US"`, `"pt-BR"`) to a concrete `Locale`.
+/// Resolves a persisted language preference (`"system"`, `"en-US"`, `"pt-BR"`, `"uk-UA"`) to a concrete `Locale`.
 pub fn resolve_language_pref(pref: &str) -> Locale {
     if pref.trim().is_empty() || pref.eq_ignore_ascii_case(LANGUAGE_SYSTEM) {
         detect_system_locale()
@@ -282,7 +282,7 @@ pub fn t_args(key: &str, pairs: &[(&str, ArgValue<'_>)]) -> String {
 // Locale-aware number, date, and unit formatting (presentation only)
 // ---------------------------------------------------------------------------
 
-/// Formats an integer with locale-appropriate thousands separators (`1,024` vs `1.024`).
+/// Formats an integer with locale-appropriate thousands separators.
 pub fn fmt_integer(value: u64) -> String {
     fmt_integer_for(current_locale(), value)
 }
@@ -521,10 +521,23 @@ mod tests {
             let locale_set: HashSet<_> = keys.iter().collect();
             let missing: Vec<_> = en_set.difference(&locale_set).collect();
             let extra: Vec<_> = locale_set.difference(&en_set).collect();
-            assert!(missing.is_empty(), "Missing keys in {}: {missing:?}", locale.code());
-            assert!(extra.is_empty(), "Extra keys in {}: {extra:?}", locale.code());
+            assert!(
+                missing.is_empty(),
+                "Missing keys in {}: {missing:?}",
+                locale.code()
+            );
+            assert!(
+                extra.is_empty(),
+                "Extra keys in {}: {extra:?}",
+                locale.code()
+            );
             for key in &en_keys {
-                assert_eq!(en_vars.get(key), vars.get(key), "Variable mismatch for key `{key}` in {}", locale.code());
+                assert_eq!(
+                    en_vars.get(key),
+                    vars.get(key),
+                    "Variable mismatch for key `{key}` in {}",
+                    locale.code()
+                );
             }
         }
     }
@@ -573,8 +586,16 @@ mod tests {
 
         set_locale(Locale::UkUa);
         assert_eq!(t("nav-settings"), "Налаштування");
-        assert_eq!(t_args("active-downloads", &[("count", 2usize.into())]), "2 активні завантаження");
-        assert_eq!(t_args("active-downloads", &[("count", 5usize.into())]), "5 активних завантажень");
+        assert_eq!(
+            t_args("active-downloads", &[("count", 2usize.into())]),
+            "2 активні завантаження"
+        );
+        assert_eq!(
+            t_args("active-downloads", &[("count", 5usize.into())]),
+            "5 активних завантажень"
+        );
+        assert_eq!(Locale::from_code("uk-UA"), Some(Locale::UkUa));
+        assert_eq!(Locale::from_code("uk"), Some(Locale::UkUa));
     }
 
     #[test]
@@ -589,6 +610,10 @@ mod tests {
         );
         assert_eq!(
             fmt_speed_for(Locale::PtBr, 12.5 * 1024.0 * 1024.0),
+            "12,5 MiB/s"
+        );
+        assert_eq!(
+            fmt_speed_for(Locale::UkUa, 12.5 * 1024.0 * 1024.0),
             "12,5 MiB/s"
         );
 
