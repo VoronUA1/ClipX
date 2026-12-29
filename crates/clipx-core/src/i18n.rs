@@ -13,21 +13,24 @@ pub const LANGUAGE_SYSTEM: &str = "system";
 
 const EN_US_FTL: &str = include_str!("../../../assets/locales/en-US/clipx.ftl");
 const PT_BR_FTL: &str = include_str!("../../../assets/locales/pt-BR/clipx.ftl");
+const UK_UA_FTL: &str = include_str!("../../../assets/locales/uk-UA/clipx.ftl");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Locale {
     EnUs = 0,
     PtBr = 1,
+    UkUa = 2,
 }
 
 impl Locale {
-    pub const ALL: &'static [Locale] = &[Locale::EnUs, Locale::PtBr];
+    pub const ALL: &'static [Locale] = &[Locale::EnUs, Locale::PtBr, Locale::UkUa];
 
     pub fn code(self) -> &'static str {
         match self {
             Locale::EnUs => "en-US",
             Locale::PtBr => "pt-BR",
+            Locale::UkUa => "uk-UA",
         }
     }
 
@@ -36,12 +39,15 @@ impl Locale {
         match self {
             Locale::EnUs => "English (United States)",
             Locale::PtBr => "Português (Brasil)",
+            Locale::UkUa => "Українська",
         }
     }
 
     pub fn from_code(code: &str) -> Option<Locale> {
         let normalized = code.trim().replace('_', "-").to_ascii_lowercase();
-        if normalized.starts_with("pt-br") || normalized == "pt" {
+        if normalized.starts_with("uk") {
+            Some(Locale::UkUa)
+        } else if normalized.starts_with("pt-br") || normalized == "pt" {
             Some(Locale::PtBr)
         } else if normalized.starts_with("en") {
             Some(Locale::EnUs)
@@ -53,6 +59,7 @@ impl Locale {
     fn from_u8(v: u8) -> Locale {
         match v {
             1 => Locale::PtBr,
+            2 => Locale::UkUa,
             _ => Locale::EnUs,
         }
     }
@@ -61,6 +68,7 @@ impl Locale {
         match self {
             Locale::EnUs => EN_US_FTL,
             Locale::PtBr => PT_BR_FTL,
+            Locale::UkUa => UK_UA_FTL,
         }
     }
 }
@@ -283,6 +291,7 @@ pub fn fmt_integer_for(locale: Locale, value: u64) -> String {
     let sep = match locale {
         Locale::EnUs => ',',
         Locale::PtBr => '.',
+        Locale::UkUa => '\u00a0',
     };
     let s = value.to_string();
     let bytes = s.as_bytes();
@@ -309,7 +318,7 @@ pub fn fmt_decimal_for(locale: Locale, value: f64, decimals: usize) -> String {
     let raw = format!("{value:.decimals$}");
     match locale {
         Locale::EnUs => raw,
-        Locale::PtBr => raw.replace('.', ","),
+        Locale::PtBr | Locale::UkUa => raw.replace('.', ","),
     }
 }
 
@@ -321,7 +330,7 @@ pub fn parse_localized_f64(input: &str) -> Option<f64> {
         return None;
     }
     let normalized = match current_locale() {
-        Locale::PtBr => {
+        Locale::PtBr | Locale::UkUa => {
             if trimmed.contains(',') {
                 trimmed.replace('.', "").replace(',', ".")
             } else {
@@ -399,6 +408,7 @@ pub fn fmt_date_unix_for(locale: Locale, ts: u64) -> String {
             format!("{m} {day}, {year}")
         }
         Locale::PtBr => format!("{day:02}/{month:02}/{year:04}"),
+        Locale::UkUa => format!("{day:02}.{month:02}.{year:04}"),
     }
 }
 
