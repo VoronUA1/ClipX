@@ -1,5 +1,5 @@
-# ClipX — Локалізація англійською мовою (США) (en-US)
-# Запасна локаль для всіх перекладів.
+# Українська локалізація ClipX (uk-UA)
+# Основна українська локаль програми.
 
 ## Навігація
 nav-section-library = Бібліотека
@@ -9,7 +9,7 @@ nav-favorites = Улюблені
 nav-history = Історія
 nav-video = Відео
 nav-audio = Аудіо
-nav-playlists = Плейлисти
+nav-playlists = Списки відтворення
 nav-other = Інше
 nav-terminal = Термінал
 nav-converter = Конвертер
@@ -19,7 +19,7 @@ nav-settings = Налаштування
 ## Кнопка «Розділити» та основні дії
 action-new-download = Нове завантаження
 no-link-title = Посилання не виявлено
-no-link-message = У буфері обміну не знайдено дійсного URL-адреси медіафайлу. Скопіюйте посилання та спробуйте ще раз.
+no-link-message = У буфері обміну не знайдено коректної URL-адреси медіафайлу. Скопіюйте посилання та спробуйте ще раз.
 action-smart-download = Розумне завантаження
 action-smart-download-desc = Завантажити з буфера обміну, використовуючи налаштування за замовчуванням
 action-custom-download = Індивідуальне завантаження
@@ -159,7 +159,7 @@ empty-favorites-title = Поки що немає улюблених
 empty-favorites-desc = Позначте завершене завантаження зірочкою, щоб зберегти його тут.
 empty-history-title = Історія завантажень відсутня
 empty-history-desc = Ваша історія завантажень з’явиться тут.
-empty-playlists-title = Завантажень зі списку відтворення немає
+empty-playlists-title = Немає завантажень зі списків відтворення
 empty-search-title = Результатів не знайдено
 empty-search-desc = Спробуйте інший пошук.
 empty-filter-title = Завантажень, що відповідають запиту, немає
@@ -363,11 +363,11 @@ dialog-delete-title = Видалити файл з диска?
 dialog-delete-desc = Ви впевнені, що хочете видалити «{ $title }» з диска?
 dialog-delete-file-desc = «{ $title }» буде переміщено до системного кошика (або остаточно видалено) та видалено з ClipX.
 dialog-delete-confirm = Видалити файл
-dialog-delete-playlist-confirm = Видалити плейлист
+dialog-delete-playlist-confirm = Видалити список відтворення
 dialog-delete-multi-title = Видалити { $count } елементів з диска?
 dialog-delete-multi-files-only = Вибрані файли { $files } будуть переміщені до системного кошика (або остаточно видалені) та видалені з ClipX.
-dialog-delete-multi-playlists-only = { $playlists } вибраних списків відтворення та їх завантажені файли будуть переміщені до системного кошика (або остаточно видалені) та видалені з ClipX.
-dialog-delete-multi-mixed = { $files } файл(ів) та { $playlists } плейлист(ів) буде переміщено до системного кошика (або остаточно видалено) та видалено з ClipX.
+dialog-delete-multi-playlists-only = Вибрані списки відтворення ({ $playlists }) та завантажені з них файли буде переміщено до системного кошика (або видалено остаточно) і прибрано з ClipX.
+dialog-delete-multi-mixed = Файли ({ $files }) та списки відтворення ({ $playlists }) буде переміщено до системного кошика (або видалено остаточно) і прибрано з ClipX.
 dialog-delete-multi-confirm = Видалити все
 
 notice-already-active = Вже завантажується або знаходиться в черзі
@@ -467,7 +467,7 @@ settings-section-notifications = Вбудовані повідомлення
 pref-notif-enabled = Увімкнути вбудовані повідомлення
 pref-notif-enabled-info = Відображати сповіщення операційної системи про завершені та невдалі операції.
 pref-notif-downloads = Сповіщення про завантаження
-pref-notif-downloads-info = Повідомляти про завершення завантаження або відтворення плейлистів.
+pref-notif-downloads-info = Повідомляти, коли завершиться завантаження медіафайлів або списків відтворення.
 pref-notif-conversions = Сповіщення про конвертацію
 pref-notif-conversions-info = Повідомляти про завершення конвертації мультимедіа.
 pref-notif-compressions = Повідомлення про стиснення
@@ -509,7 +509,7 @@ ctx-clear-completed = Очистити завершені
 ctx-open-downloads-folder = Відкрити папку завантажень
 
 playlist-mode-single = Тільки одне відео
-playlist-mode-all = Весь плейлист
+playlist-mode-all = Увесь список відтворення
 playlist-mode-select = Вибрати відео
 playlist-select-all = Вибрати все
 playlist-deselect-all = Скасувати вибір усього
@@ -526,7 +526,7 @@ panel-output = Вихід
 panel-subtitles = Субтитри
 panel-off = Вимкнути
 panel-filename = Ім'я файлу
-panel-playlist-hint = Весь плейлист · якість за першим елементом
+panel-playlist-hint = Увесь список відтворення · якість за першим елементом
 
 ## Діалогове вікно вилучення метаданих
 meta-dialog-title = Аналізується медіафайл
@@ -536,7 +536,7 @@ meta-stage-formats = Перевірка доступних форматів
 meta-stage-playlist = Аналізується список відтворення
 meta-stage-prepare = Готується завантаження
 notice-clipboard-empty = Буфер обміну порожній — вставте URL-адресу медіафайлу
-notice-clipboard-invalid = Буфер обміну не містить дійсної URL-адреси
+notice-clipboard-invalid = Буфер обміну не містить коректної URL-адреси
 
 ## Підказки
 tip-paste-url = Вставити URL-адресу
@@ -933,8 +933,8 @@ batch-links-label = URL-адреси медіафайлів (по одній у 
 batch-links-placeholder = Вставте одну або кілька URL-адрес, по одній у рядку…
 batch-btn-paste = Вставити
 batch-btn-clear = Очистити
-batch-count-valid = { $count } дійсний
-batch-count-invalid = { $count } недійсний
+batch-count-valid = Коректні: { $count }
+batch-count-invalid = Некоректні: { $count }
 batch-count-duplicate = { $count } дублікат
 batch-count-truncated = { $count } пропущено (обмеження { $max })
 batch-btn-continue = Продовжити
@@ -990,14 +990,14 @@ dl-mode-smart = Розумне
 dl-mode-custom = Налаштування
 dl-mode-batch = Пакетне завантаження
 dl-url-placeholder = Вставте URL-адресу медіафайлу...
-dl-url-invalid = Введіть дійсну URL-адресу HTTP або HTTPS.
+dl-url-invalid = Введіть коректну URL-адресу HTTP або HTTPS.
 dl-url-duplicate = Ця URL-адреса вже додана до черги або завантажується.
 dl-mode-smart-desc = Використовує ваші налаштування завантаження за замовчуванням для отримання метаданих та негайного початку завантаження.
 dl-mode-custom-desc = Спочатку отримати метадані, а потім вибрати формат, якість, субтитри, ім’я файлу та місце збереження.
 dl-mode-batch-desc = Вставте по одному URL-адресу в кожному рядку, щоб одночасно отримати метадані та налаштувати завантаження разом або окремо.
 dl-batch-preserved = { $count } URL-адреси збережено в пакетному режимі
-dl-clipboard-unavailable = У буфері обміну не знайдено жодної дійсної URL-адреси у форматі HTTP або HTTPS.
-dl-smart-playlist-fallback = Функція «Розумне завантаження» недоступна для плейлистів — перейшли до режиму «Налаштування».
+dl-clipboard-unavailable = У буфері обміну не знайдено коректної URL-адреси HTTP або HTTPS.
+dl-smart-playlist-fallback = Для списків відтворення недоступне розумне завантаження — вибрано режим «Індивідуальне завантаження».
 dl-btn-clear = Очистити
 dl-btn-paste = Вставити
 dl-quick-smart-tip = Швидке інтелектуальне завантаження з буфера обміну
@@ -1114,7 +1114,7 @@ profile-dest-empty = Обрати власну папку
 profile-dest-disconnected = Том від’єднано або недоступний
 profile-dest-not-writable = Папка не доступна для запису
 profile-dest-invalid = Неправильний шлях до папки
-dl-dest-error-empty-custom = Цей профіль вимагає вказання дійсної власної папки. Оновіть її в розділі «Профілі» або «Налаштування» перед завантаженням.
+dl-dest-error-empty-custom = Для цього профілю потрібно вказати коректну власну папку. Змініть її в розділі «Профілі» або «Налаштування» перед завантаженням.
 dl-dest-error-unavailable = Папка призначення недоступна або не доступна для запису: { $path }
 dl-smart-destination = Призначення
 
